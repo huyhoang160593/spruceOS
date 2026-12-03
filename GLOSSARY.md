@@ -1,0 +1,65 @@
+# spruceOS PyUI
+
+Giao diện menu PyUI trên máy chơi game cầm tay (OTA update, updater, theme theo máy).
+
+## Language
+
+**Ô fill**:
+Ô vuông đã tải trong thanh tiến trình, màu nhấn của theme.
+_Avoid_: ô sáng, ô đặc, ô trắng
+
+**Ô track**:
+Ô vuông chưa tải trong thanh tiến trình, cùng hue với ô fill nhưng pha tối để luôn phân biệt được.
+_Avoid_: ô nền, ô mờ, ô xám
+
+**progress reading**:
+Một lần báo tiến độ của một công việc, gắn với **loading screen** đang được cập nhật.
+_Avoid_: progress update, progress event
+
+**loading screen**:
+Màn hình đang hiển thị tiến độ của một công việc, ví dụ tải OTA hoặc tối ưu art.
+_Avoid_: surface, progress surface
+
+**progress renderer**:
+Nơi duy nhất chuyển một **progress reading** thành nội dung hiển thị trên **loading screen**.
+_Avoid_: seam, draw helper
+
+**font fallback**:
+Cơ chế vẽ ký tự mà font theme thiếu bằng font dự phòng cùng cỡ lúc render, để không còn ô vuông.
+_Avoid_: font thay thế, font dự phòng sai cỡ
+
+**font graft**:
+Thao tác chèn outline glyph từ font nguồn vào file font theme lúc đóng gói, tạo bản dẫn xuất mang glyph đó.
+_Avoid_: patch font, vá font, chèn glyph
+
+**font nguồn**:
+Font cung cấp outline cho thao tác font graft; nó không bị sửa và không phải font theme nhận glyph.
+_Avoid_: donor, font gốc
+
+**tofu**:
+Ô vuông □ hiện thay cho ký tự khi font đang dùng thiếu glyph đó.
+_Avoid_: ô lỗi, ký tự rác
+
+**run**:
+Đoạn ký tự liên tiếp trong một chuỗi được vẽ bằng cùng một font (primary hoặc fallback).
+_Avoid_: đoạn chữ, chunk
+
+**symbol font**:
+Font giao diện dùng chủ đích cho glyph nút và phím, khác với font theme dùng cho chữ thường.
+_Avoid_: font icon, font thay thế
+
+**symbol run**:
+Đoạn ký tự được vẽ bằng symbol font, trong khi phần còn lại của cùng dòng vẫn theo font purpose của dòng đó.
+_Avoid_: đoạn glyph, ký tự đặc biệt
+
+**character key**:
+Phím trên bàn phím ảo dùng để chèn ký tự vào chuỗi đang nhập.
+_Avoid_: phím chữ, phím ký tự thường
+
+**modifier key**:
+Phím trên bàn phím ảo dùng để đổi tầng hoặc trạng thái bàn phím (ví dụ Shift, Caps).
+_Avoid_: phím chuyển, phím trạng thái
+
+**action key**:
+Phím trên bàn phím ảo dùng để thực hiện thao tác điều khiển (ví dụ Backspace, Submit, Space, Cancel).
+_Avoid_: phím chức năng, phím lệnh
