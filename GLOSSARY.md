@@ -24,6 +24,10 @@ _Avoid_: surface, progress surface
 Nơi duy nhất chuyển một **progress reading** thành nội dung hiển thị trên **loading screen**.
 _Avoid_: seam, draw helper
 
+**loading frame**:
+Một ảnh chỉ báo trong bộ ảnh đi kèm **loading screen**, được chọn theo percent của **progress reading**.
+_Avoid_: ảnh 87%, icon cây, frame indicator
+
 **font fallback**:
 Cơ chế vẽ ký tự mà font theme thiếu bằng font dự phòng cùng cỡ lúc render, để không còn ô vuông.
 _Avoid_: font thay thế, font dự phòng sai cỡ
