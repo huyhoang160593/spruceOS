@@ -3,17 +3,28 @@ import os
 import re
 import shutil
 import time
+from dataclasses import dataclass, replace
 from devices.device import Device
 from menus.language.language import Language
+from themes import theme_config_path
 from utils.cached_exists import CachedExists
 from utils.logger import PyUiLogger
 
 
+@dataclass(frozen=True)
+class ThemeScalePlan:
+    """One theme's scaling inputs, passed together through the patch helpers."""
+
+    scale: float
+    theme_width: int
+    theme_height: int
+    target_width: int
+    target_height: int
+    loading_prefixes: tuple = ()
+
+
 class DefaultThemePatcher():
     _last_display_time = 0
-    # Mirrors progress_renderer.DEFAULT_LOADING_PREFIX: patching runs before
-    # the renderer reads the theme config, so it needs its own fallback.
-    DEFAULT_LOADING_PREFIX = "app_loading"
     # Add properties you want to scale (case-sensitive)
     SCALABLE_KEYS = {"grid1x4","grid3x4","FontSize","gameSelectImgWidth","gameSelectImgHeight","gridGameSelectImgWidth",
                      "gridGameSelectImgHeight","listGameSelectImgWidth","listGameSelectImgHeight","gridMultiRowSelBgResizePadWidth",
@@ -105,10 +116,10 @@ class DefaultThemePatcher():
         per-screen), so patching must use the same declarations instead of
         assuming one fixed name. A broken or partial config keeps the default.
         """
-        config = os.path.join(path, f"config_{width}x{height}.json")
-        if not os.path.exists(config):
-            config = os.path.join(path, "config.json")
-        prefixes = {cls.DEFAULT_LOADING_PREFIX}
+        from utils.progress_renderer import DEFAULT_LOADING_PREFIX
+
+        config, _ = theme_config_path.config_path(path, width, height)
+        prefixes = set()
         try:
             with open(config, "r", encoding="utf-8") as f:
                 loading = json.load(f).get("loadingScreens")
@@ -123,7 +134,7 @@ class DefaultThemePatcher():
                         prefixes.add(prefix)
         except (OSError, ValueError, AttributeError):
             pass
-        return tuple(sorted(prefixes))
+        return tuple(sorted(prefixes)) or (DEFAULT_LOADING_PREFIX,)
 
     @staticmethod
     def is_loading_frame(filename, prefixes):
@@ -136,10 +147,12 @@ class DefaultThemePatcher():
     def scale_theme(cls, config_path, theme_width, theme_height, target_width, target_height, images_only=False):
         from display.display import Display
         CachedExists.clear()
-        loading_prefixes = cls.loading_frame_prefixes(config_path, target_width, target_height)
         scale_width = target_width / theme_width
         scale_height = target_height / theme_height
         scale = min(scale_width, scale_height)
+        plan = ThemeScalePlan(scale=scale, theme_width=theme_width, theme_height=theme_height,
+                              target_width=target_width, target_height=target_height,
+                              loading_prefixes=cls.loading_frame_prefixes(config_path, target_width, target_height))
         # TODO care about height multiplier at some point
         PyUiLogger.get_logger().info(f"Scale Width: {scale_width}, Scale Height: {scale_height}")
         if(scale_width > scale_height):
@@ -164,9 +177,7 @@ class DefaultThemePatcher():
 
         cls.patch_folder(os.path.join(config_path,"skin"),
                      os.path.join(config_path,f"skin_{target_width}x{target_height}"),
-                     scale,
-                     theme_width, theme_height, target_width, target_height,
-                     loading_prefixes)
+                     plan)
         
         Display.clear(Language.label("themePatchTitle", "Theme Patch"))
         Display.display_message_multiline([
@@ -179,8 +190,7 @@ class DefaultThemePatcher():
         if(os.path.exists(os.path.join(config_path,"icons"))):
             cls.patch_folder(os.path.join(config_path,"icons"),
                         os.path.join(config_path,f"icons_{target_width}x{target_height}"),
-                        scale,
-                        theme_width, theme_height, target_width, target_height)
+                        replace(plan, loading_prefixes=()))
     
         if images_only:
             return
@@ -192,9 +202,9 @@ class DefaultThemePatcher():
                      aspect_ratio_reset)
 
     @classmethod
-    def patch_folder(cls, input_folder, output_folder, scale, theme_width, theme_height, target_width, target_height, loading_prefixes=()):
+    def patch_folder(cls, input_folder, output_folder, plan):
         from display.display import Display
-        PyUiLogger().get_logger().info(f"Patching theme [{input_folder}] to [{input_folder}] with scale factor [{scale}]")
+        PyUiLogger().get_logger().info(f"Patching theme [{input_folder}] to [{input_folder}] with scale factor [{plan.scale}]")
         # Ensure the output directory exists
         os.makedirs(output_folder, exist_ok=True)
 
@@ -204,60 +214,58 @@ class DefaultThemePatcher():
 
             if os.path.isdir(input_path):
                 # Recursively patch subfolders
-                cls.patch_folder(input_path, output_path, scale, theme_width, theme_height, target_width, target_height, loading_prefixes)
+                cls.patch_folder(input_path, output_path, plan)
             elif os.path.isfile(input_path):
                 now = time.time()
                 if now - cls._last_display_time >= 1.0:
                     Display.display_message_multiline([
                         Language.label("patchingFile", "Patching {name}").replace("{name}", os.path.basename(input_path)),
-                        Language.label("scaleFactorIs", "Scale factor is {scale}").replace("{scale}", str(scale))
+                        Language.label("scaleFactorIs", "Scale factor is {scale}").replace("{scale}", str(plan.scale))
                     ])
                     cls._last_display_time = now
                 # Process image file
-                cls.scale_image(input_path, output_path, scale, theme_width, theme_height, target_width, target_height, loading_prefixes)
+                cls.scale_image(input_path, output_path, plan)
 
     @staticmethod
-    def scale_image(input_file, output_file, scale, theme_width, theme_height, target_width, target_height, loading_prefixes=()):
+    def scaled_dimensions(img_width, img_height, input_file, plan):
+        """Classify one image, returning (width, height, preserve_aspect_ratio)."""
+        new_width = int(img_width * plan.scale)
+        new_height = int(img_height * plan.scale)
+        preserve_aspect_ratio = True
+        is_icon = "icons" in input_file.lower()
+        is_loading_frame = DefaultThemePatcher.is_loading_frame(
+            os.path.basename(input_file), plan.loading_prefixes)
+
+        if is_loading_frame and img_height:
+            # Loading frames are full-height but narrow: keep their width ratio.
+            return (int(img_width * plan.target_height / img_height),
+                    plan.target_height, False)
+
+        full_width = img_width == plan.theme_width and img_height != plan.theme_height
+        full_height = img_height == plan.theme_height and img_width != plan.theme_width
+        fullscreen = img_height == plan.theme_height and img_width == plan.theme_width
+        if not is_icon and full_width:
+            new_width = plan.target_width
+            preserve_aspect_ratio = False
+        elif not is_icon and full_height:
+            new_height = plan.target_height
+            preserve_aspect_ratio = False
+        elif not is_icon and fullscreen:
+            new_width = plan.target_width
+            new_height = plan.target_height
+            preserve_aspect_ratio = False
+        return new_width, new_height, preserve_aspect_ratio
+
+    @classmethod
+    def scale_image(cls, input_file, output_file, plan):
         if os.path.exists(output_file):
             PyUiLogger().get_logger().info(f"Scaled version of {output_file} already exists, skipping scaling.")
         else:
             image_utils = Device.get_device().get_image_utils()
             try:
-                img_width ,img_height = image_utils.get_image_dimensions(input_file)
-                new_width = int(img_width * scale)
-                new_height = int(img_height * scale)
-                preserve_aspect_ratio = True
-                is_icon = "icons" in input_file.lower()
-                is_loading_frame = DefaultThemePatcher.is_loading_frame(os.path.basename(input_file), loading_prefixes)
-
-                # Images which go from one left edge to right, but not full screen
-                if(img_width == theme_width and img_height != theme_height and not is_icon and not is_loading_frame):
-                    new_width = target_width
-                    preserve_aspect_ratio = False
-
-                # Loading frames are full-height but narrow: fill the target
-                # height without changing their width-to-height ratio.
-                if is_loading_frame and img_height:
-                    new_height = target_height
-                    new_width = int(img_width * target_height / img_height)
-                    preserve_aspect_ratio = False
-
-                # Images which go from top to bottom, but not full screen
-                if(img_height == theme_height and img_width != theme_width and not is_icon and not is_loading_frame):
-                    new_height = target_height
-                    preserve_aspect_ratio = False
-
-                # Fullscreen images
-                if(img_height == theme_height and img_width == theme_width and not is_icon and not is_loading_frame):
-                    new_width = target_width
-                    new_height = target_height
-                    preserve_aspect_ratio = False
-
-                #PyUiLogger().get_logger().info(f"theme_width {theme_width} theme_height {theme_height}")
-                #PyUiLogger().get_logger().info(f"img_width {img_width} img_height {img_height}")
-                #PyUiLogger().get_logger().info(f"new_width {new_width} new_height {new_height}")
-                #PyUiLogger().get_logger().info(f"is_icon {is_icon} preserve_aspect_ratio {preserve_aspect_ratio}")
-
+                img_width, img_height = image_utils.get_image_dimensions(input_file)
+                new_width, new_height, preserve_aspect_ratio = cls.scaled_dimensions(
+                    img_width, img_height, input_file, plan)
                 image_utils.resize_image(input_file, output_file, new_width, new_height,
                                          preserve_aspect_ratio=preserve_aspect_ratio)
 

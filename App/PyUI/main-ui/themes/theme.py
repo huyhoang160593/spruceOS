@@ -11,6 +11,7 @@ from display.font_purpose import FontPurpose
 from display.resize_type import ResizeType
 from menus.games.utils.daijisho_theme_index import DaijishoThemeIndex
 from menus.language.language import Language
+from themes import theme_config_path
 from themes.theme_options import ThemeOptions
 from themes.theme_patcher import ThemePatcher
 from utils.logger import PyUiLogger
@@ -41,10 +42,8 @@ class Theme():
         #Uneeded due to moving where we convert?
         #cls.load_defaults_so_user_can_see_at_least(path)
         cls._path = path
-        resolution_specific_config = f"config_{width}x{height}.json"
-        config_path = os.path.join(path, resolution_specific_config)
-        if not os.path.exists(config_path):
-            config_path = "config.json"
+        config_path, resolution_specific = theme_config_path.config_path(path, width, height)
+        if not resolution_specific:
             cls._skin_folder = cls._get_asset_folder(cls._path, "skin", -1, -1)
             cls._icon_folder = cls._get_asset_folder(cls._path, "icons", -1, -1)
             cls._bg_folder = cls._get_asset_folder(cls._path, "bg", -1, -1)
@@ -56,7 +55,7 @@ class Theme():
 
         cls._data.clear()
         cls._load_defaults()
-        cls._load_from_file(os.path.join(path, config_path))
+        cls._load_from_file(config_path)
 
         daijisho_theme_index_file = os.path.join(cls._path, cls._icon_folder,"index.json")
         if os.path.exists(daijisho_theme_index_file):
@@ -140,19 +139,18 @@ class Theme():
             except Exception:
                 PyUiLogger.get_logger().exception("Theme options apply at startup failed")
 
-        resolution_specific_config = f"config_{width}x{height}.json"
-        config_path = os.path.join(path, resolution_specific_config)
+        _, resolution_specific = theme_config_path.config_path(path, width, height)
 
         resolution_converted = False
-        if os.path.exists(config_path):
-            #PyUiLogger.get_logger().info(f"Resolution specific config found, using {resolution_specific_config}")
+        if resolution_specific:
             # Theme options keep config_WxH.json (it holds the user's settings) but delete the
             # resized image folders on apply, so remake only those.
             if (cls._needs_image_rescale(path, width, height)
                     and ThemePatcher.patch_theme(path, width, height, images_only=True)
                     and not cls._resized_image_folder_missing(path, width, height)):
                 resolution_converted = True
-        elif ThemePatcher.patch_theme(path,width, height) and os.path.exists(config_path):
+        elif (ThemePatcher.patch_theme(path,width, height)
+              and theme_config_path.config_path(path, width, height)[1]):
             resolution_converted = True
 
         #qoi_converted = ThemePatcher.convert_to_qoi(path)
