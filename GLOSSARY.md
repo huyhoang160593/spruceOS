@@ -83,3 +83,7 @@ _Avoid_: hex mode, bàn phím hex
 **masking mode**:
 Cách hiển thị chuỗi đang nhập bằng ký tự `*` thay vì ký tự thật.
 _Avoid_: password mode, chế độ mật khẩu
+
+**space row**:
+Hàng cuối của bàn phím ảo gồm toàn phím cách, dùng để chèn dấu cách.
+_Avoid_: empty row, hàng trống, hàng thứ sáu trống
