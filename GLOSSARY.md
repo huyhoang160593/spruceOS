@@ -67,3 +67,19 @@ _Avoid_: phím chuyển, phím trạng thái
 **action key**:
 Phím trên bàn phím ảo dùng để thực hiện thao tác điều khiển (ví dụ Backspace, Submit, Space, Cancel).
 _Avoid_: phím chức năng, phím lệnh
+
+**entry bar**:
+Thanh phía trên lưới phím hiển thị chuỗi đang nhập trên bàn phím ảo.
+_Avoid_: ô nhập, thanh nhập liệu
+
+**hint bar**:
+Hàng gợi ý nút điều khiển nằm dưới lưới phím, chỉ để đọc chứ không bấm được.
+_Avoid_: legend, thanh phím tắt, chú thích phím
+
+**hex layout**:
+Bố cục bàn phím ảo thu gọn chỉ gồm các ký tự hex, dùng khi nhập mã màu.
+_Avoid_: hex mode, bàn phím hex
+
+**masking mode**:
+Cách hiển thị chuỗi đang nhập bằng ký tự `*` thay vì ký tự thật.
+_Avoid_: password mode, chế độ mật khẩu
