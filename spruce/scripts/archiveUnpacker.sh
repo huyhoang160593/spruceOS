@@ -142,6 +142,72 @@ display_unpack_status() {
     fi
 }
 
+# Function to hand theme config files to their owner before extraction.
+#
+# PyUI makes config_<W>x<H>.json from config.json and marks its copy with a .meta
+# file; a copy the theme ships has no meta. An update therefore has to say which is
+# which before the archive lands:
+#   - copy the files an update may replace to .prev, so PyUI can recover the user's
+#     settings exactly (they are deleted once the migration has run)
+#   - drop a config_<res>.json the archive does not ship (and its meta), so PyUI
+#     rebuilds it from config.json; keep one it does ship, without any meta
+#   - drop resized skin/icons folders when the archive carries fresh source art
+prepare_theme_files() {
+    members="$1"
+
+    printf '%s\n' "$members" |
+        sed -n 's#^mnt/SDCARD/Themes/\([^/][^/]*\)/.*#\1#p' |
+        sort -u |
+        while IFS= read -r theme_name; do
+            [ -n "$theme_name" ] || continue
+            theme_path="$THEME_DIR/$theme_name"
+            [ -d "$theme_path" ] || continue
+
+            shipped_list=""
+            while IFS= read -r member; do
+                case "$member" in
+                "mnt/SDCARD/Themes/$theme_name/"*)
+                    shipped_list="$shipped_list${member#"mnt/SDCARD/Themes/$theme_name/"}
+"
+                    ;;
+                esac
+            done <<EOF
+$members
+EOF
+            [ -n "$shipped_list" ] || continue
+
+            for existing in "$theme_path"/config.json "$theme_path"/config_*.json; do
+                [ -f "$existing" ] || continue
+                [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
+            done
+            for existing in "$theme_path"/config_*.json.meta; do
+                [ -f "$existing" ] || continue
+                [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
+            done
+
+            for existing in "$theme_path"/config_*.json; do
+                [ -f "$existing" ] || continue
+                name=$(basename "$existing")
+                if printf '%s\n' "$shipped_list" | grep -qxF "$name"; then
+                    rm -f "$existing.meta"
+                else
+                    rm -f "$existing" "$existing.meta"
+                fi
+            done
+
+            if printf '%s\n' "$shipped_list" | grep -q '^skin/'; then
+                for folder in "$theme_path"/skin_*; do
+                    [ -d "$folder" ] && rm -rf "$folder"
+                done
+            fi
+            if printf '%s\n' "$shipped_list" | grep -q '^icons/'; then
+                for folder in "$theme_path"/icons_*; do
+                    [ -d "$folder" ] && rm -rf "$folder"
+                done
+            fi
+        done
+}
+
 # Function to unpack archives from a specified directory
 unpack_archives() {
     dir="$1"
@@ -173,6 +239,7 @@ unpack_archives() {
             if [ -n "$member_paths" ] &&
                 ! printf '%s\n' "$member_paths" | grep -qvE '^mnt(/SDCARD(/.*)?)?$' &&
                 ! printf '%s\n' "$member_paths" | grep -qE '(^|/)\.\.(/|$)'; then
+                prepare_theme_files "$member_paths"
                 if 7zr x -aoa "$archive" -o/; then
                     rm -f "$archive"
                     log_message "Unpacker: Unpacked and removed: $archive_name.7z"
