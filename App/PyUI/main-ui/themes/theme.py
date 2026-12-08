@@ -157,6 +157,7 @@ class Theme():
         source_config_path = os.path.join(path, "config.json")
 
         resolution_converted = False
+        migrated = False
         if os.path.exists(config_path):
             if (theme_config.is_generated(config_path)
                     and not theme_config.source_matches(config_path, source_config_path)):
@@ -166,7 +167,7 @@ class Theme():
                     Device.get_device().exit_pyui()
                     return
             else:
-                cls._migrate_settings(path, width, height)
+                migrated = cls._migrate_settings(path, width, height)
                 if not theme_config.is_generated(config_path):
                     # The theme ships this file, so it is never rebuilt; a key the theme has
                     # since added still has to appear, on this boot (no restart needed).
@@ -177,12 +178,18 @@ class Theme():
                     and ThemePatcher.patch_theme(path, width, height, images_only=True)
                     and not cls._resized_image_folder_missing(path, width, height)):
                 resolution_converted = True
-        elif ThemePatcher.patch_theme(path,width, height) and os.path.exists(config_path):
-            resolution_converted = True
+        else:
+            resolution_converted = ThemePatcher.patch_theme(path,width, height) and os.path.exists(config_path)
+            # The unpacker can delete the copy a legacy config was recovered from; its .prev
+            # copies are still there to split, whether or not a new copy was written.
+            migrated = cls._migrate_settings(path, width, height)
 
         #qoi_converted = ThemePatcher.convert_to_qoi(path)
 
-        if(resolution_converted): # or qoi_converted):
+        # Overrides written after the first frame go in now, so restart for them to show.
+        if migrated:
+            Device.get_device().exit_pyui()
+        elif(resolution_converted): # or qoi_converted):
             Device.get_device().exit_pyui()
 
     @classmethod
@@ -213,11 +220,22 @@ class Theme():
         config_path = theme_config.base_path(path, width, height)
         try:
             theme_config.write_json(config_path, fresh)
+        except Exception:
+            # The old copy is still on disk and still matches its meta: leave both alone.
+            PyUiLogger.get_logger().exception(f"Failed to rebuild {config_path}")
+            return False
+        try:
             theme_config.mark_generated(config_path, os.path.join(path, "config.json"),
                                         source_width, source_height)
         except Exception:
-            PyUiLogger.get_logger().exception(f"Failed to rebuild {config_path}")
+            # Without its meta the new copy would look like the theme's and never update
+            # again, so drop it: the next boot rebuilds instead.
+            PyUiLogger.get_logger().exception(f"Failed to mark {config_path}")
             theme_config.clear_generated(config_path)
+            try:
+                os.remove(config_path)
+            except OSError:
+                pass
             return False
         PyUiLogger.get_logger().info(f"Rebuilt {config_path} from config.json")
         return True
@@ -234,30 +252,29 @@ class Theme():
         settings_file = theme_config.settings_path(path, width, height)
         if os.path.exists(settings_file):
             theme_config.cleanup_prev(path, width, height)
-            return
-
-        base = theme_config.base_path(path, width, height)
-        if not os.path.exists(base):
-            return
+            return False
 
         overrides = cls._overrides_from_prev(path, width, height)
         fresh = None
         if overrides is None:
+            base = theme_config.base_path(path, width, height)
+            if not os.path.exists(base):
+                return False
             fresh = cls._fresh_config(path, width, height)
             if fresh is None:
-                return
+                return False
             try:
                 legacy = theme_config.read_json(base)
             except (OSError, ValueError):
                 PyUiLogger.get_logger().exception(f"Failed to read {base}")
-                return
+                return False
             overrides = theme_config.user_overrides(legacy, fresh)
 
         try:
             theme_config.write_json(settings_file, overrides)
         except OSError:
             PyUiLogger.get_logger().exception(f"Failed to write {settings_file}")
-            return
+            return False
 
         theme_config.merge_into(cls._data, overrides)
         theme_config.merge_into(cls._loaded_settings, overrides)
@@ -265,6 +282,7 @@ class Theme():
             theme_config.apply_overrides_to_base(cls._base_data, fresh, overrides)
         theme_config.cleanup_prev(path, width, height)
         PyUiLogger.get_logger().info(f"Migrated theme settings to {settings_file}")
+        return bool(overrides)
 
     @classmethod
     def _overrides_from_prev(cls, path, width, height):
@@ -297,6 +315,9 @@ class Theme():
             if matches:
                 old_fresh = theme_config.scale_config(
                     old_source, int(meta["sourceWidth"]), int(meta["sourceHeight"]), width, height)
+                # PyUI's defaults are not in config.json but the old copy has them (menus
+                # used to write the whole _data back), so compare against both.
+                old_fresh = {**cls._default_data(), **old_fresh}
                 return theme_config.deep_diff(old_base, old_fresh)
 
         fresh = cls._fresh_config(path, width, height)
@@ -373,8 +394,12 @@ class Theme():
             return base_folder
 
     @classmethod
+    def _default_data(cls):
+        return {"showBottomBar": True}
+
+    @classmethod
     def _load_defaults(cls):
-        cls._data["showBottomBar"] = True
+        cls._data.update(cls._default_data())
 
     @classmethod
     def _load_from_file(cls, file_path):

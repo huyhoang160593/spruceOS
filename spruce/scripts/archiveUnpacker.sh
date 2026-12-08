@@ -142,18 +142,21 @@ display_unpack_status() {
     fi
 }
 
-# Function to hand theme config files to their owner before extraction.
+# Function to hand theme config files to their owner around extraction.
 #
 # PyUI makes config_<W>x<H>.json from config.json and marks its copy with a .meta
 # file; a copy the theme ships has no meta. An update therefore has to say which is
-# which before the archive lands:
-#   - copy the files an update may replace to .prev, so PyUI can recover the user's
-#     settings exactly (they are deleted once the migration has run)
-#   - drop a config_<res>.json the archive does not ship (and its meta), so PyUI
-#     rebuilds it from config.json; keep one it does ship, without any meta
-#   - drop resized skin/icons folders when the archive carries fresh source art
+# which, in two steps so a failed extraction changes nothing:
+#   - "backup", before extracting: copy the files an update may replace to .prev, so
+#     PyUI can recover the user's settings exactly (deleted once the migration ran)
+#   - "apply", after a successful extraction: drop a config_<res>.json the archive
+#     does not ship (and its meta) so PyUI rebuilds it, keep one it does ship
+#     without any meta, and drop resized skin/icons folders when the archive
+#     carries fresh source art
+# settings_<W>x<H>.json is never touched.
 prepare_theme_files() {
     members="$1"
+    phase="$2"
 
     printf '%s\n' "$members" |
         sed -n 's#^mnt/SDCARD/Themes/\([^/][^/]*\)/.*#\1#p' |
@@ -176,14 +179,17 @@ $members
 EOF
             [ -n "$shipped_list" ] || continue
 
-            for existing in "$theme_path"/config.json "$theme_path"/config_*.json; do
-                [ -f "$existing" ] || continue
-                [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
-            done
-            for existing in "$theme_path"/config_*.json.meta; do
-                [ -f "$existing" ] || continue
-                [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
-            done
+            if [ "$phase" = "backup" ]; then
+                for existing in "$theme_path"/config.json "$theme_path"/config_*.json; do
+                    [ -f "$existing" ] || continue
+                    [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
+                done
+                for existing in "$theme_path"/config_*.json.meta; do
+                    [ -f "$existing" ] || continue
+                    [ -f "$existing.prev" ] || cp -f "$existing" "$existing.prev"
+                done
+                continue
+            fi
 
             for existing in "$theme_path"/config_*.json; do
                 [ -f "$existing" ] || continue
@@ -239,8 +245,9 @@ unpack_archives() {
             if [ -n "$member_paths" ] &&
                 ! printf '%s\n' "$member_paths" | grep -qvE '^mnt(/SDCARD(/.*)?)?$' &&
                 ! printf '%s\n' "$member_paths" | grep -qE '(^|/)\.\.(/|$)'; then
-                prepare_theme_files "$member_paths"
+                prepare_theme_files "$member_paths" backup
                 if 7zr x -aoa "$archive" -o/; then
+                    prepare_theme_files "$member_paths" apply
                     rm -f "$archive"
                     log_message "Unpacker: Unpacked and removed: $archive_name.7z"
                     archive_status="success"

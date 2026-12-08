@@ -556,9 +556,9 @@ class ThemeOptions:
         """Delete top-level skin_WxH / icons_WxH of sizes the theme doesn't ship, and config_WxH.json too
         when this apply copied a new top-level config.json.
 
-        PyUI made those once from the old files; it remakes them from the applied ones. A kept
-        config_WxH.json already has the new colours (apply patched it) and holds the user's settings.
-        Returns the number of paths deleted.
+        PyUI made those once from the old files; it remakes them from the applied ones, and a
+        config it generated carries a .meta that goes with it. User settings live in
+        settings_WxH.json, which this never touches. Returns the number of paths deleted.
         """
         shipped = ThemeOptions.shipped_sizes(theme_dir)
         removed = 0

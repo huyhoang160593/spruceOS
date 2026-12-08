@@ -17,6 +17,7 @@ Everything here is stdlib and free of SDL so it can be tested without a device.
 """
 
 import copy
+import glob
 import hashlib
 import json
 import os
@@ -264,12 +265,18 @@ def clear_generated(config_path):
 def cleanup_prev(theme_dir, width, height):
     """Drop the unpacker's pre-update copies once this resolution no longer needs them."""
     base = base_path(theme_dir, width, height)
-    for path in (prev_path(base), prev_path(meta_path(base)),
-                 prev_path(os.path.join(theme_dir, "config.json"))):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+    for path in (prev_path(base), prev_path(meta_path(base))):
+        remove_quietly(path)
+    # config.json is shared by every resolution, so it goes only when no size still needs it.
+    if not glob.glob(os.path.join(theme_dir, "config_*.json.prev")):
+        remove_quietly(prev_path(os.path.join(theme_dir, "config.json")))
+
+
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def source_matches(config_path, source_path):
@@ -353,7 +360,13 @@ def user_overrides(legacy, fresh):
     fresh = fresh if isinstance(fresh, dict) else {}
     for key, value in legacy.items():
         if key in WRITABLE_KEYS:
-            if fresh.get(key, _MISSING) != value:
+            if isinstance(value, dict):
+                # A menu writes inside these (hint.size, shadowed.shadowedFont*, …); a
+                # whole-block copy would freeze the theme's colours and fonts with it.
+                diff = deep_diff(value, fresh.get(key) if isinstance(fresh.get(key), dict) else {})
+                if diff:
+                    overrides[key] = diff
+            elif fresh.get(key, _MISSING) != value:
                 overrides[key] = copy.deepcopy(value)
         elif key in WRITABLE_PREFIXES and isinstance(value, dict):
             diff = deep_diff(value, fresh.get(key) if isinstance(fresh.get(key), dict) else {})

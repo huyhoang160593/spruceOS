@@ -210,6 +210,20 @@ class MetaTests(TmpDirTestCase):
         self.assertFalse(tc.is_generated(self.base))
         tc.clear_generated(self.base)  # already gone: no error
 
+    def test_cleanup_prev_keeps_the_shared_source_copy_for_other_sizes(self):
+        source_prev = tc.prev_path(os.path.join(self.theme, "config.json"))
+        write(source_prev, {})
+        write(tc.prev_path(tc.base_path(self.theme, 800, 600)), {})
+        write(tc.prev_path(tc.base_path(self.theme, 1024, 768)), {})
+
+        tc.cleanup_prev(self.theme, 800, 600)
+
+        self.assertFalse(os.path.exists(tc.prev_path(tc.base_path(self.theme, 800, 600))))
+        self.assertTrue(os.path.exists(source_prev))
+
+        tc.cleanup_prev(self.theme, 1024, 768)
+        self.assertFalse(os.path.exists(source_prev))
+
 
 class UserOverridesTests(unittest.TestCase):
     def test_keeps_only_values_a_menu_can_write(self):
@@ -224,6 +238,11 @@ class UserOverridesTests(unittest.TestCase):
         legacy = {"screensaver": {"showClock": False, "blur": 0}}
         fresh = {"screensaver": {"showClock": True, "blur": 0, "newOption": 1}}
         self.assertEqual(tc.user_overrides(legacy, fresh), {"screensaver": {"showClock": False}})
+
+    def test_dict_written_key_keeps_only_the_changed_leaf(self):
+        legacy = {"hint": {"size": 30, "color": "#000000", "font": "old.ttf"}}
+        fresh = {"hint": {"size": 22, "color": "#000000", "font": "old.ttf"}}
+        self.assertEqual(tc.user_overrides(legacy, fresh), {"hint": {"size": 30}})
 
     def test_nested_unknown_key_is_not_kept(self):
         legacy = {"unknown": {"value": 1}}
@@ -384,7 +403,8 @@ class MigrationTests(DeviceTestCase):
         source = os.path.join(self.theme, "config.json")
         write(source, {"name": "Example", "listFontSize": 24, "grid": {"color": "#FFFFFF"}})
         tc.write_json(tc.prev_path(self.base), {"name": "Example", "listFontSize": 33,
-                                                "grid": {"color": "#FFFFFF"}})
+                                                "grid": {"color": "#FFFFFF"},
+                                                "showBottomBar": True})
         tc.write_json(tc.prev_path(source), {"name": "Example", "listFontSize": 24,
                                              "grid": {"color": "#FFFFFF"}})
         tc.write_json(tc.prev_path(tc.meta_path(self.base)), {
@@ -436,6 +456,24 @@ class RebuildTests(DeviceTestCase):
         with mock.patch.object(self.Theme, "_scaled_source", return_value=(None, 0, 0)):
             self.assertFalse(self.Theme._rebuild_generated_config(self.theme, 800, 600))
         self.assertFalse(os.path.exists(self.base))
+
+    def test_failed_write_keeps_the_previous_copy_and_its_meta(self):
+        write(self.base, {"name": "Example", "listFontSize": 20})
+        tc.mark_generated(self.base, self.source, 640, 480)
+        fresh = {"name": "Example", "listFontSize": 24}
+        with mock.patch.object(self.Theme, "_scaled_source", return_value=(fresh, 640, 480)), \
+                mock.patch.object(tc, "write_json", side_effect=OSError("ENOSPC")):
+            self.assertFalse(self.Theme._rebuild_generated_config(self.theme, 800, 600))
+        self.assertTrue(tc.is_generated(self.base))
+        self.assertEqual(read(self.base), {"name": "Example", "listFontSize": 20})
+
+    def test_failed_mark_drops_the_new_copy_so_it_is_rebuilt(self):
+        fresh = {"name": "Example", "listFontSize": 24}
+        with mock.patch.object(self.Theme, "_scaled_source", return_value=(fresh, 640, 480)), \
+                mock.patch.object(tc, "mark_generated", side_effect=OSError("read-only")):
+            self.assertFalse(self.Theme._rebuild_generated_config(self.theme, 800, 600))
+        self.assertFalse(os.path.exists(self.base))
+        self.assertFalse(tc.is_generated(self.base))
 
 
 class ConvertWiringTests(DeviceTestCase):
@@ -501,6 +539,32 @@ class ConvertWiringTests(DeviceTestCase):
             self.Theme.save_changes()
         self.assertEqual(self.Theme._base_data["listFontSize"], 38)
         self.assertEqual(read(settings), {"listFontSize": 20})
+
+    def test_migration_restarts_once_so_the_user_values_show(self):
+        settings = tc.settings_path(self.theme, 800, 600)
+        write(self.base, {"name": "Example", "listFontSize": 20})
+        self.Theme._data = {"name": "Example", "listFontSize": 20}
+        self.Theme._base_data = {"name": "Example", "listFontSize": 20}
+        fresh = {"name": "Example", "listFontSize": 38}
+        with mock.patch.object(self.Theme, "_scaled_source", return_value=(fresh, 640, 480)), \
+                mock.patch("themes.theme.Device") as dev:
+            self.Theme.convert_theme_if_needed(self.theme, 800, 600)
+        dev.get_device.return_value.exit_pyui.assert_called_once()
+        self.assertEqual(read(settings), {"listFontSize": 20})
+
+    def test_prev_copies_are_split_even_when_the_copy_is_gone(self):
+        settings = tc.settings_path(self.theme, 800, 600)
+        tc.write_json(tc.prev_path(self.base), {"name": "Example", "listFontSize": 20})
+        tc.write_json(tc.prev_path(self.source), {"name": "Example", "listFontSize": 24})
+        self.Theme._data = {"name": "Example", "listFontSize": 20}
+        self.Theme._base_data = {"name": "Example", "listFontSize": 20}
+        fresh = {"name": "Example", "listFontSize": 38}
+        with mock.patch.object(self.Theme, "_fresh_config", return_value=fresh), \
+                mock.patch("themes.theme.ThemePatcher.patch_theme", return_value=False), \
+                mock.patch("themes.theme.Device") as dev:
+            self.Theme.convert_theme_if_needed(self.theme, 800, 600)
+        self.assertEqual(read(settings), {"listFontSize": 20})
+        dev.get_device.return_value.exit_pyui.assert_called_once()
 
 
 class ThemeOptionsInteractionTests(DeviceTestCase):
