@@ -20,6 +20,23 @@ Themes/Example/
 
 Every variant folder holds the full set of variant-specific files: a file missing from the newly selected variant isn't removed, so it would keep showing the previous variant.
 
+## Config file ownership
+
+PyUI keeps three jobs in three files instead of one mixed file:
+
+| File | Owner | Rule |
+|---|---|---|
+| `config.json` | the theme (theme options may rewrite its colours) | the source; never generated |
+| `config_<W>x<H>.json` **without** a `.meta` beside it | the theme | used as is, never rebuilt; PyUI only adds keys `config.json` has since gained |
+| `config_<W>x<H>.json` **with** a `.meta` beside it | PyUI | a scaled copy of `config.json`; rebuilt when that file's hash changes |
+| `settings_<W>x<H>.json` | the user | a diff against the loaded config, written by the settings menus |
+| `*.prev` | the unpacker | the pre-update copies, deleted once the migration has run |
+
+- The name `settings_<W>x<H>.json` is deliberate: it must match neither `config*.json` (palette patches rewrite every match) nor `config_<W>x<H>.json` (apply deletes resized copies).
+- The archive decides ownership. One that ships `config_<W>x<H>.json` makes it the theme's file (any meta is removed); one that does not ship it means the copy on the card is PyUI's, so it is deleted and rebuilt from `config.json`.
+- A theme that ships `config_<W>x<H>.json` is responsible for keeping it current; PyUI will not rescale it. `tools/theme-options` and the packers follow the same rule when they write a theme folder.
+- PyUI implements these rules in `App/PyUI/main-ui/themes/theme_config.py`.
+
 ## `options/manifest.json`
 
 ```json
