@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from pathlib import Path
@@ -11,14 +12,17 @@ from display.font_purpose import FontPurpose
 from display.resize_type import ResizeType
 from menus.games.utils.daijisho_theme_index import DaijishoThemeIndex
 from menus.language.language import Language
+from themes import theme_config
 from themes.theme_options import ThemeOptions
 from themes.theme_patcher import ThemePatcher
+from themes.default_theme_patcher import DefaultThemePatcher
 from utils.logger import PyUiLogger
 from utils.py_ui_config import PyUiConfig
 from views.view_type import ViewType
 
 class Theme():
     _data = {}
+    _base_data = {}
     _path = ""
     _skin_folder = ""
     _bg_folder = ""
@@ -30,6 +34,8 @@ class Theme():
     _play_button_press_sounds = True
     _asset_cache = {}  # shared cache for asset + icon lookups
     _generated_assets = set()  # generated once per path, even if generation failed
+    _fresh_config_cache = {}  # config.json scaled once per boot, for migration and new keys
+    _loaded_settings = {}  # the overrides read from the user's file this boot
     _grid_game_default_size = 140
 
     @classmethod
@@ -41,10 +47,9 @@ class Theme():
         #Uneeded due to moving where we convert?
         #cls.load_defaults_so_user_can_see_at_least(path)
         cls._path = path
-        resolution_specific_config = f"config_{width}x{height}.json"
-        config_path = os.path.join(path, resolution_specific_config)
+        config_path = theme_config.base_path(path, width, height)
         if not os.path.exists(config_path):
-            config_path = "config.json"
+            config_path = os.path.join(path, "config.json")
             cls._skin_folder = cls._get_asset_folder(cls._path, "skin", -1, -1)
             cls._icon_folder = cls._get_asset_folder(cls._path, "icons", -1, -1)
             cls._bg_folder = cls._get_asset_folder(cls._path, "bg", -1, -1)
@@ -56,7 +61,15 @@ class Theme():
 
         cls._data.clear()
         cls._load_defaults()
-        cls._load_from_file(os.path.join(path, config_path))
+        cls._load_from_file(config_path)
+
+        # What the theme ships is the base; the user's changes live in their own file and
+        # are saved as a diff against this snapshot. A save therefore never writes theme
+        # values, and a theme update or a palette change reaches the next boot untouched.
+        cls._base_data = copy.deepcopy(cls._data)
+        cls._loaded_file_path = theme_config.settings_path(path, width, height)
+        cls._fresh_config_cache.clear()
+        cls._load_settings()
 
         daijisho_theme_index_file = os.path.join(cls._path, cls._icon_folder,"index.json")
         if os.path.exists(daijisho_theme_index_file):
@@ -140,14 +153,26 @@ class Theme():
             except Exception:
                 PyUiLogger.get_logger().exception("Theme options apply at startup failed")
 
-        resolution_specific_config = f"config_{width}x{height}.json"
-        config_path = os.path.join(path, resolution_specific_config)
+        config_path = theme_config.base_path(path, width, height)
+        source_config_path = os.path.join(path, "config.json")
 
         resolution_converted = False
         if os.path.exists(config_path):
-            #PyUiLogger.get_logger().info(f"Resolution specific config found, using {resolution_specific_config}")
-            # Theme options keep config_WxH.json (it holds the user's settings) but delete the
-            # resized image folders on apply, so remake only those.
+            if (theme_config.is_generated(config_path)
+                    and not theme_config.source_matches(config_path, source_config_path)):
+                # PyUI's own copy no longer matches config.json: rebuild it and restart, so
+                # added, changed and removed keys all reach the screen.
+                if cls._rebuild_generated_config(path, width, height):
+                    Device.get_device().exit_pyui()
+                    return
+            else:
+                cls._migrate_settings(path, width, height)
+                if not theme_config.is_generated(config_path):
+                    # The theme ships this file, so it is never rebuilt; a key the theme has
+                    # since added still has to appear, on this boot (no restart needed).
+                    cls._keep_overrides_out_of_base(path, width, height)
+                    cls._add_missing_config_keys(path, width, height)
+
             if (cls._needs_image_rescale(path, width, height)
                     and ThemePatcher.patch_theme(path, width, height, images_only=True)
                     and not cls._resized_image_folder_missing(path, width, height)):
@@ -159,6 +184,152 @@ class Theme():
 
         if(resolution_converted): # or qoi_converted):
             Device.get_device().exit_pyui()
+
+    @classmethod
+    def _scaled_source(cls, path, width, height):
+        """(config.json scaled for this device, source width, source height) or (None, 0, 0).
+
+        Read once per boot: migration and the theme's new keys both need it.
+        """
+        key = (path, width, height)
+        if key not in cls._fresh_config_cache:
+            try:
+                scaled = DefaultThemePatcher.read_scaled_config(path, width, height)
+            except Exception:
+                PyUiLogger.get_logger().exception(f"Failed to scale {path}/config.json")
+                scaled = None
+            cls._fresh_config_cache[key] = (None, 0, 0) if scaled is None else scaled
+        return cls._fresh_config_cache[key]
+
+    @classmethod
+    def _fresh_config(cls, path, width, height):
+        return cls._scaled_source(path, width, height)[0]
+
+    @classmethod
+    def _rebuild_generated_config(cls, path, width, height):
+        fresh, source_width, source_height = cls._scaled_source(path, width, height)
+        if fresh is None:
+            return False
+        config_path = theme_config.base_path(path, width, height)
+        try:
+            theme_config.write_json(config_path, fresh)
+            theme_config.mark_generated(config_path, os.path.join(path, "config.json"),
+                                        source_width, source_height)
+        except Exception:
+            PyUiLogger.get_logger().exception(f"Failed to rebuild {config_path}")
+            theme_config.clear_generated(config_path)
+            return False
+        PyUiLogger.get_logger().info(f"Rebuilt {config_path} from config.json")
+        return True
+
+    @classmethod
+    def _migrate_settings(cls, path, width, height):
+        """One-time split of a legacy config_<W>x<H>.json into user settings.
+
+        A config with no meta file predates this split (or is the theme's own), so the only
+        clues are the file, the copies the unpacker saved before a theme update (.prev), and
+        config.json. Values a settings menu can write are kept; everything else is the
+        theme's and is left to take the theme's current value.
+        """
+        settings_file = theme_config.settings_path(path, width, height)
+        if os.path.exists(settings_file):
+            theme_config.cleanup_prev(path, width, height)
+            return
+
+        base = theme_config.base_path(path, width, height)
+        if not os.path.exists(base):
+            return
+
+        overrides = cls._overrides_from_prev(path, width, height)
+        fresh = None
+        if overrides is None:
+            fresh = cls._fresh_config(path, width, height)
+            if fresh is None:
+                return
+            try:
+                legacy = theme_config.read_json(base)
+            except (OSError, ValueError):
+                PyUiLogger.get_logger().exception(f"Failed to read {base}")
+                return
+            overrides = theme_config.user_overrides(legacy, fresh)
+
+        try:
+            theme_config.write_json(settings_file, overrides)
+        except OSError:
+            PyUiLogger.get_logger().exception(f"Failed to write {settings_file}")
+            return
+
+        theme_config.merge_into(cls._data, overrides)
+        theme_config.merge_into(cls._loaded_settings, overrides)
+        if fresh is not None:
+            theme_config.apply_overrides_to_base(cls._base_data, fresh, overrides)
+        theme_config.cleanup_prev(path, width, height)
+        PyUiLogger.get_logger().info(f"Migrated theme settings to {settings_file}")
+
+    @classmethod
+    def _overrides_from_prev(cls, path, width, height):
+        """Overrides recovered from the copies the unpacker made before a theme update.
+
+        A generated copy plus its meta and config are exact: anything that differs between
+        the old copy and the old config.json was the user's. Without the meta the old size is
+        unknown, so only values a settings menu can write are kept.
+        """
+        base = theme_config.base_path(path, width, height)
+        base_prev = theme_config.prev_path(base)
+        source_prev = theme_config.prev_path(os.path.join(path, "config.json"))
+        if not (os.path.isfile(base_prev) and os.path.isfile(source_prev)):
+            return None
+        try:
+            old_base = theme_config.read_json(base_prev)
+            old_source = theme_config.read_json(source_prev)
+        except (OSError, ValueError):
+            return None
+
+        meta_prev = theme_config.prev_path(theme_config.meta_path(base))
+        meta = theme_config.read_meta_file(meta_prev)
+        if meta is not None:
+            try:
+                matches = (meta.get("sourceSha256") == theme_config.source_hash(source_prev)
+                           and int(meta.get("sourceWidth") or 0) > 0
+                           and int(meta.get("sourceHeight") or 0) > 0)
+            except (OSError, TypeError, ValueError):
+                matches = False
+            if matches:
+                old_fresh = theme_config.scale_config(
+                    old_source, int(meta["sourceWidth"]), int(meta["sourceHeight"]), width, height)
+                return theme_config.deep_diff(old_base, old_fresh)
+
+        fresh = cls._fresh_config(path, width, height)
+        if fresh is None:
+            return None
+        return theme_config.user_overrides(old_base, fresh)
+
+    @classmethod
+    def _keep_overrides_out_of_base(cls, path, width, height):
+        """On a theme-owned config, keep what the user's file says an override.
+
+        That file is the theme's, so it still holds the user's values from before the split.
+        Pointing the base at the theme's values under those paths keeps the next save from
+        seeing them as unchanged and dropping them.
+        """
+        if not cls._loaded_settings:
+            return
+        fresh = cls._fresh_config(path, width, height)
+        if fresh is None:
+            return
+        theme_config.apply_overrides_to_base(cls._base_data, fresh, cls._loaded_settings)
+
+    @classmethod
+    def _add_missing_config_keys(cls, path, width, height):
+        fresh = cls._fresh_config(path, width, height)
+        if fresh is None:
+            return
+        # Add to the base snapshot too, so a later save does not record the theme's own
+        # new keys as the user's overrides.
+        added = theme_config.add_missing(cls._data, fresh)
+        theme_config.add_missing(cls._base_data, fresh)
+        if added:
+            PyUiLogger.get_logger().info(f"Added new theme config keys from {path}/config.json")
 
     @classmethod
     def _resized_image_folder_missing(cls, path, width, height):
@@ -220,13 +391,37 @@ class Theme():
             raise
 
     @classmethod
+    def _load_settings(cls):
+        """Apply the user's saved overrides over the theme's config.
+
+        A missing file means no overrides; a broken one is logged and skipped, because a
+        bad settings file must not cost the user their theme.
+        """
+        cls._loaded_settings = {}
+        if not cls._loaded_file_path or not os.path.isfile(cls._loaded_file_path):
+            return
+        try:
+            overrides = theme_config.read_json(cls._loaded_file_path)
+        except Exception:
+            PyUiLogger.get_logger().exception(f"Failed to read theme settings {cls._loaded_file_path}")
+            return
+        if not isinstance(overrides, dict):
+            PyUiLogger.get_logger().warning(f"Ignoring theme settings that are not an object: {cls._loaded_file_path}")
+            return
+        cls._loaded_settings = overrides
+        theme_config.merge_into(cls._data, overrides)
+
+    @classmethod
     def save_changes(cls):
         data = {
             key: value for key, value in cls._data.items()
             if not key.startswith('_') and not callable(value)
         }
-        with open(cls._loaded_file_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        if not cls._loaded_file_path:
+            PyUiLogger.get_logger().warning("Theme save skipped: no theme loaded")
+            return
+        # Only what the user changed goes to their file; the theme's own values stay out of it.
+        theme_config.write_json(cls._loaded_file_path, theme_config.deep_diff(data, cls._base_data))
         PyUiLogger.get_logger().info(f"Wrote Theme : {cls._data.get('description', 'UNKNOWN')}")
         from display.display import Display
         Display.clear_cache()

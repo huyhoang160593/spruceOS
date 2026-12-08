@@ -20,6 +20,11 @@ try:
 except Exception:  # standalone use (tests, tooling)
     PyUiLogger = None
 
+try:
+    from themes.theme_config import META_SUFFIX
+except Exception:  # standalone use (tests, tooling)
+    META_SUFFIX = ".meta"
+
 
 class ThemeOptions:
     FORMAT_VERSION = 1
@@ -569,6 +574,11 @@ class ThemeOptions:
                     shutil.rmtree(full)
                 else:
                     os.remove(full)
+                    # A generated config's meta goes with it, or the rebuilt file would be
+                    # mistaken for one that is still current.
+                    meta = full + META_SUFFIX
+                    if os.path.isfile(meta):
+                        os.remove(meta)
             except OSError as err:
                 ThemeOptions._warn("theme options: could not delete resized copy %r: %s" % (name, err))
                 continue

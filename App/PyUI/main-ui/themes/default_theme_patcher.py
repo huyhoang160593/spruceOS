@@ -5,6 +5,7 @@ import shutil
 import time
 from devices.device import Device
 from menus.language.language import Language
+from themes import theme_config
 from utils.cached_exists import CachedExists
 from utils.logger import PyUiLogger
 
@@ -12,22 +13,11 @@ from utils.logger import PyUiLogger
 class DefaultThemePatcher():
     _last_display_time = 0
     DEFAULT_LOADING_PREFIX = "app_loading"
-    # Add properties you want to scale (case-sensitive)
-    SCALABLE_KEYS = {"grid1x4","grid3x4","FontSize","gameSelectImgWidth","gameSelectImgHeight","gridGameSelectImgWidth",
-                     "gridGameSelectImgHeight","listGameSelectImgWidth","listGameSelectImgHeight","gridMultiRowSelBgResizePadWidth",
-                     "gridMultiRowSelBgResizePadHeight","gridMultiRowExtraYPad", "topBarInitialXOffset","gridMultiRowImageYOffset",
-                     "singleRowGridTextYOffset","multiRowGridTextYOffset","carouselSystemXPad",
-                     "gridSystemImageYOffset","gridSystemSelectImgWidth","listSystemSelectImgWidth","carouselSystemSelectPrimaryImgWidth",
-                     "gridSystemSelectImgHeight","listSystemSelectImgHeight","carouselSystemAdditionalYOffset"}
-    WIDTH_SCALABLE_KEYS = {"gameSystemSelectColCount","carouselSystemExternalXPad",
-                           "carouselSystemFixedWidth","mainMenuColCount","gameSelectColCount", 
-                           "gameSystemSelectCarouselColCount",
-                           "carouselSystemSelectedOffset","carouselSystemFixedWidth", "carouselSystemFixedSelectedWidth" # These might not belong here
-                           }
-    HEIGHT_SCALABLE_KEYS = {"gameSystemSelectRowCount", "gameSelectRowCount"}
-    ASPECT_RATIO_RESET_KEYS = {
-        "recentsEnabled": True,
-    }
+    # Kept for callers that read them; the values live in themes/theme_config.py
+    SCALABLE_KEYS = theme_config.SCALABLE_KEYS
+    WIDTH_SCALABLE_KEYS = theme_config.WIDTH_SCALABLE_KEYS
+    HEIGHT_SCALABLE_KEYS = theme_config.HEIGHT_SCALABLE_KEYS
+    ASPECT_RATIO_RESET_KEYS = theme_config.ASPECT_RATIO_RESET_KEYS
 
     @classmethod
     def convert_to_qoi(cls, path):
@@ -173,7 +163,8 @@ class DefaultThemePatcher():
                      scale,
                      width_multiplier,
                      height_multiplier,
-                     aspect_ratio_reset)
+                     aspect_ratio_reset,
+                     theme_width, theme_height)
 
     @classmethod
     def patch_folder(cls, input_folder, output_folder, scale, theme_width, theme_height, target_width, target_height, loading_prefixes=()):
@@ -260,84 +251,42 @@ class DefaultThemePatcher():
                     PyUiLogger().get_logger().exception(f"Failed to copy {input_file} to {output_file}: {copy_err}")    
                         
     @classmethod
-    def scale_config_json(cls, config_path, output_config_path, scale, width_multiplier, height_multiplier, aspect_ratio_reset):
+    def scale_config_json(cls, config_path, output_config_path, scale, width_multiplier, height_multiplier,
+                          aspect_ratio_reset, source_width, source_height):
         try:
             with open(config_path, 'r') as f:
                 config = json.load(f)
 
-            # The screensaver scales its own sizes when it draws (Theme._default_multiplier), so its block is copied as is
-            screensaver = config.pop("screensaver", None)
-            scaled_config = cls._scale_json_values(config, scale, width_multiplier, height_multiplier, aspect_ratio_reset)
-            if screensaver is not None:
-                scaled_config["screensaver"] = screensaver
+            scaled_config = theme_config.scale_config_values(
+                config, scale, width_multiplier, height_multiplier, aspect_ratio_reset)
 
-            os.makedirs(os.path.dirname(output_config_path), exist_ok=True)
-            with open(output_config_path, 'w') as f:
-                json.dump(scaled_config, f, indent=4)
+            theme_config.write_json(output_config_path, scaled_config)
+
+            # The meta marks this copy as PyUI's: the theme's own file has none and is never rebuilt.
+            theme_config.mark_generated(output_config_path, config_path, source_width, source_height)
 
             PyUiLogger.get_logger().info(f"Scaled config written to: {output_config_path}")
         except Exception as e:
-            PyUiLogger().get_logger().exception(f"Failed to process JSON config {config_path}: {e}")    
+            PyUiLogger().get_logger().exception(f"Failed to process JSON config {config_path}: {e}")
 
     @classmethod
-    def _scale_json_values(cls, obj, scale, width_multiplier, height_multiplier, aspect_ratio_reset):
-        if isinstance(obj, dict):
-            new_dict = {}
-            for k, v in obj.items():
+    def read_scaled_config(cls, path, target_width, target_height):
+        """config.json scaled for this device without writing anything.
 
-                if k in cls.ASPECT_RATIO_RESET_KEYS and aspect_ratio_reset:
-                    new_dict[k] = cls.ASPECT_RATIO_RESET_KEYS[k]
-                elif cls._should_scale_based_on_width(k) and abs(width_multiplier - 1.0) > 1e-6:
-                    PyUiLogger.get_logger().info(f"Scaled {k} based on width_multiplier of {width_multiplier}")
-                    new_dict[k] = cls._scale_if_number(v, width_multiplier)
-                elif cls._should_scale_based_on_height(k) and abs(height_multiplier - 1.0) > 1e-6:
-                    PyUiLogger.get_logger().info(f"Scaled {k} based on height_multiplier of {height_multiplier}")
-                    new_dict[k] = cls._scale_if_number(v, height_multiplier)  
-                elif cls._should_scale_key(k):
-                    new_dict[k] = cls._scale_if_number(v, scale)
-
-                else:
-                    new_dict[k] = cls._scale_json_values(v, scale, width_multiplier, height_multiplier, aspect_ratio_reset)
-
-            return new_dict
-
-        elif isinstance(obj, list):
-            return [cls._scale_json_values(i, scale, width_multiplier, height_multiplier, aspect_ratio_reset) for i in obj]
-
-        else:
-            return obj
-
-    @classmethod
-    def _should_scale_key(cls, key):
-        should_scale = key in cls.SCALABLE_KEYS or key.endswith("size") or key.endswith("Size")
-        if(should_scale):
-            PyUiLogger.get_logger().info(f"Scaling {key}")
-        else:
-            PyUiLogger.get_logger().info(f"Not scaling {key}")
-        return should_scale
-
-    @classmethod
-    def _should_scale_based_on_width(cls, key):
-        should_scale = key in cls.WIDTH_SCALABLE_KEYS 
-        if(should_scale):
-            PyUiLogger.get_logger().info(f"Width Scaling {key}")
-        else:
-            PyUiLogger.get_logger().info(f"Not scaling {key}")
-        return should_scale
-    
-    @classmethod
-    def _should_scale_based_on_height(cls, key):
-        should_scale = key in cls.HEIGHT_SCALABLE_KEYS 
-        if(should_scale):
-            PyUiLogger.get_logger().info(f"Height Scaling {key}")
-        else:
-            PyUiLogger.get_logger().info(f"Not scaling {key}")
-        return should_scale
-    
-    
-
-    @staticmethod
-    def _scale_if_number(value, scale):
-        return int(value * scale) if isinstance(value, (int, float)) else value
-    
-    
+        Returns (scaled_config, theme_width, theme_height), or None when the theme's
+        own size cannot be read. The screensaver block is copied as is.
+        """
+        from display.display import Display
+        background_image = os.path.join(path, "skin", "background.png")
+        if not os.path.exists(background_image):
+            background_image = os.path.join(path, "skin", "background.qoi")
+        if not os.path.exists(background_image):
+            return None
+        theme_width, theme_height = Display.get_source_image_dimensions(background_image)
+        if not theme_width or not theme_height:
+            return None
+        with open(os.path.join(path, "config.json"), "r", encoding="utf-8") as f:
+            config = json.load(f)
+        scaled = theme_config.scale_config(config, theme_width, theme_height,
+                                           target_width, target_height)
+        return scaled, theme_width, theme_height
