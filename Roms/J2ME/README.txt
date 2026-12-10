@@ -25,3 +25,22 @@ controls: Nokia and Siemens layouts are the common ones.
 Java is heavier than a normal emulator core, so expect a few seconds of black
 screen while the runtime starts, and expect the Miyoo Mini to be slower at it
 than everything else.
+
+If a .jar has no picture of its own in the game list, spruceOS uses the icon
+packed inside the .jar itself, when the game has one. These icons are usually
+very small and low-resolution, so they get stretched to fit the tile and may
+look soft or blocky.
+
+A picture you provide always wins over that extracted icon. That includes
+images in the Imgs folder and images from a scraped gamelist, both of which
+spruceOS still prefers.
+
+Savestate screenshots are ignored for .jar games in this system. The core has
+no savestate support, so a savestate screenshot can be a black image, which
+would otherwise cover the icon or the artwork. Any savestate files already on
+your card are left exactly as they are.
+
+A .jar with no embedded icon simply shows the usual placeholder picture.
+
+Icon extraction currently works for .jar only. .jad and .kjx games get no
+extracted icon; .kjx games still launch as before.
