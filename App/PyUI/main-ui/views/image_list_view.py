@@ -298,9 +298,12 @@ class ImageListView(NonDescriptiveListView):
             actual_index = self.current_top + visible_index
             imagePath = imageTextPair.get_image_path_ideal(self.img_width, self.img_height) if actual_index == self.selected else imageTextPair.get_image_path()
             if(actual_index == self.selected and imagePath is not None):
+                # max_upscale: tiny artwork (e.g. icons extracted from
+                # J2ME jars) must not stretch to fill the pane as a blur.
                 Display.render_image(imagePath, 
                                      self.img_offset_x, 
                                      self.img_offset_y,
                                      self.image_render_mode,
                                      self.img_width,
-                                     self.img_height)
+                                     self.img_height,
+                                     max_upscale=Display.MAX_UPSCALE)

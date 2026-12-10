@@ -138,7 +138,8 @@ class GridView(View):
                                    render_mode=render_mode,
                                    target_width=target_width,
                                    target_height=target_height,
-                                   resize_type=resize_type)
+                                   resize_type=resize_type,
+                                   max_upscale=Display.MAX_UPSCALE)
         
         if(w == 0):
             w,h = Display.render_image(image_path=self.missing_image_path,
@@ -147,7 +148,8 @@ class GridView(View):
                                    render_mode=render_mode,
                                    target_width=target_width,
                                    target_height=target_height,
-                                   resize_type=resize_type)
+                                   resize_type=resize_type,
+                                   max_upscale=Display.MAX_UPSCALE)
         return w,h
 
     def _render_cell(self, visible_index, imageTextPair):

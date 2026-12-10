@@ -238,7 +238,8 @@ class CarouselView(View):
                             render_mode=render_mode,
                             target_width=target_width,
                             target_height=target_height,
-                            resize_type=resize_type)
+                            resize_type=resize_type,
+                            max_upscale=Display.MAX_UPSCALE)
         if(0 == width and 0 == height):
             Display.render_image(image_path=self.missing_image_path, 
                                 x=x, 
@@ -246,7 +247,8 @@ class CarouselView(View):
                                 render_mode=render_mode,
                                 target_width=target_width,
                                 target_height=target_height,
-                                resize_type=resize_type)
+                                resize_type=resize_type,
+                                max_upscale=Display.MAX_UPSCALE)
     
     
     def _render_horizontal(self):

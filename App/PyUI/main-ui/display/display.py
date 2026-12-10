@@ -103,6 +103,12 @@ class TextTextureCache:
         
 class Display:
     debug = False
+    # Cap for artwork renders that opt in via max_upscale: tiny source
+    # images (e.g. icons extracted from J2ME jars) are never stretched
+    # beyond this multiple of their native size. Past it, a smooth
+    # upscale turns to mush, so the image renders at the cap instead
+    # of filling the target box.
+    MAX_UPSCALE = 3
     renderer = None
     fonts = {}
     fallback_fonts = []
@@ -549,7 +555,7 @@ class Display:
             PyUiLogger.get_logger().info(msg)
 
     @staticmethod
-    def _calculate_scaled_width_and_height(orig_w, orig_h, target_width, target_height, resize_type):
+    def _calculate_scaled_width_and_height(orig_w, orig_h, target_width, target_height, resize_type, max_upscale=None):
         if resize_type == ResizeType.FIT:
             if target_width and target_height:
                 scale = min(target_width / orig_w, target_height / orig_h)
@@ -559,6 +565,8 @@ class Display:
                 scale = target_height / orig_h
             else:
                 scale = 1.0
+            if max_upscale is not None and scale > max_upscale:
+                scale = max_upscale
             render_w = int(orig_w * scale)
             render_h = int(orig_h * scale)
 
@@ -580,7 +588,7 @@ class Display:
     @classmethod
     def _render_surface_texture(cls, x, y, texture, w, h, render_mode: RenderMode, texture_id,
                                 scale_width=None, scale_height=None, crop_w=None, crop_h=None,
-                                resize_type=ResizeType.FIT):
+                                resize_type=ResizeType.FIT, max_upscale=None):
         #If resize_type is none set it to fit for now,
         #Need to push this further up stream though
         if(resize_type is None):
@@ -588,7 +596,7 @@ class Display:
         
         orig_w = w
         orig_h = h
-        render_w, render_h = cls._calculate_scaled_width_and_height(orig_w, orig_h, scale_width, scale_height, resize_type)
+        render_w, render_h = cls._calculate_scaled_width_and_height(orig_w, orig_h, scale_width, scale_height, resize_type, max_upscale)
 
         # Adjust position based on render mode
         adj_x = x
@@ -646,6 +654,12 @@ class Display:
 
             # Handle regular FIT or uncropped draw
             if crop_w is None and crop_h is None:
+                if max_upscale is not None:
+                    # Upscaling a tiny source with the smooth scaler is a
+                    # blurry smear; nearest keeps it crisp at the capped
+                    # size. Downscales keep the smooth scaler.
+                    mode = sdl2.SDL_ScaleModeNearest if (render_w > orig_w or render_h > orig_h) else sdl2.SDL_ScaleModeLinear
+                    sdl2.SDL_SetTextureScaleMode(texture, mode)
                 rect = sdl2.SDL_Rect(adj_x, adj_y, render_w, render_h)
                 sdl2.SDL_RenderCopy(cls.renderer.renderer, texture, None, rect)
             else:
@@ -1006,10 +1020,10 @@ class Display:
         return surface
                      
     @classmethod
-    def render_image(cls, image_path: str, x: int, y: int, render_mode=RenderMode.TOP_LEFT_ALIGNED, target_width=None, target_height=None, resize_type=None, crop_w=None, crop_h=None):        
+    def render_image(cls, image_path: str, x: int, y: int, render_mode=RenderMode.TOP_LEFT_ALIGNED, target_width=None, target_height=None, resize_type=None, crop_w=None, crop_h=None, max_upscale=None):        
         #with log_timing("Display.render_image", PyUiLogger.get_logger()):    
             cls._frame_draws.append(("image", image_path, x, y, render_mode, target_width,
-                                     target_height, resize_type, crop_w, crop_h))
+                                     target_height, resize_type, crop_w, crop_h, max_upscale))
             start = time.perf_counter()
             if(image_path is None or image_path in cls._problematic_images):
                 return 0, 0
@@ -1079,7 +1093,7 @@ class Display:
                                             scale_height=target_height,
                                             resize_type=resize_type, 
                                             texture_id=image_path,
-                                            crop_w=crop_w, crop_h=crop_h)
+                                            crop_w=crop_w, crop_h=crop_h, max_upscale=max_upscale)
             
             if(not cached):
                 sdl2.SDL_DestroyTexture(texture)
