@@ -34,3 +34,17 @@ screenshots had to stop competing with them.
   - Rejected: reordering only the fallback. That does not beat the
     prefer-savestate early point, so a black savestate would still win
     whenever screenshots are preferred.
+
+## Accepted deviations and known limitation
+
+- **Intentional liberality (accepted minor deviations).** A standalone
+  `MIDlet-Icon` attribute is accepted when the first MIDlet's icon field is
+  empty, and `.jpeg` is accepted alongside `.jpg` for embedded icons. Both
+  are kept deliberately: they only widen which embedded icon is found.
+- **Known limitation: "external artwork added later wins" goes through the
+  pre-existing process-wide `CachedExists` directory cache**, the same as
+  every other artwork path on Development. An image copied in manually
+  mid-process may not appear until the scraper/restart invalidation;
+  scraper-written artwork is unaffected (the scraper invalidates the cache
+  after writing). `CachedExists` and artwork-path behaviour are unchanged
+  by this feature.

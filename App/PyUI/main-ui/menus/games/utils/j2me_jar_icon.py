@@ -4,11 +4,16 @@ import os
 import zipfile
 
 from utils.cached_exists import CachedExists
+from utils.logger import PyUiLogger
 
 MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
 
 # Raster formats the display pipeline loads (SDL_image sniffs content, so the
-# cached file only needs to keep the entry's original extension).
+# cached file only needs to keep the entry's original extension). This is the
+# embedded-icon acceptance list: it includes .gif, and .jpeg alongside .jpg
+# (an accepted minor deviation; see ADR 0001). It is intentionally NOT the
+# same list as NON_QOI_EXTS in rom_select_options_builder.py (external
+# boxart discovery, which excludes .gif); do not merge the two.
 ALLOWED_ICON_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
 
 # Conventional root-level PNG names tried, in order, when the manifest
@@ -24,6 +29,17 @@ CONVENTIONAL_ROOT_ICON_NAMES = (
 )
 
 
+def _log_debug(message):
+    """Debug-log without ever raising: extraction is log-and-None, so a
+    missing/broken logger must not break that contract."""
+    try:
+        logger = PyUiLogger.get_logger()
+        if logger is not None:
+            logger.debug(message)
+    except Exception:
+        pass
+
+
 def is_j2me_jar(system_name, rom_file_path):
     """Gate for embedded-icon extraction: canonical J2ME system, .jar rom."""
     return (
@@ -33,20 +49,9 @@ def is_j2me_jar(system_name, rom_file_path):
     )
 
 
-def _unfold_manifest_lines(text):
-    """Undo JAR manifest line wrapping: a line starting with one space
-    continues the previous logical line (the space itself is dropped)."""
-    logical = []
-    for physical in text.splitlines():
-        if physical.startswith(" ") and logical and logical[-1] != "":
-            logical[-1] += physical[1:]
-        else:
-            logical.append(physical)
-    return logical
-
-
 def _decode_manifest(raw_bytes):
-    """Unwrap continuation lines at the byte level, then decode as UTF-8.
+    """The sole unfold stage: unwrap continuation lines at the byte level,
+    then decode as UTF-8.
 
     JAR wrapping happens on octets, so a multi-byte character may be split
     across a continuation boundary; unfolding bytes first keeps it intact.
@@ -63,14 +68,17 @@ def _decode_manifest(raw_bytes):
 def parse_first_midlet_icon(manifest_text):
     """Icon path declared for the first MIDlet, or None.
 
-    The icon normally lives in the second field of MIDlet-1
-    (``name,icon,class``); a standalone MIDlet-Icon attribute is accepted
-    when MIDlet-1 has no icon. Keys are matched case-insensitively and only
-    the main manifest section (before the first blank line) is read. The
-    returned path has any leading "/" or "./" removed.
+    ``manifest_text`` must already be unfolded by ``_decode_manifest`` (the
+    sole unfold stage). The icon normally lives in the second field of
+    MIDlet-1 (``name,icon,class``); a standalone MIDlet-Icon attribute is
+    also accepted when the first MIDlet's icon field is empty -- an
+    accepted minor deviation / intentional liberality (ADR 0001). Keys are
+    matched case-insensitively and only the main manifest section (before
+    the first blank line) is read. The returned path has any leading "/"
+    or "./" removed.
     """
     attributes = {}
-    for line in _unfold_manifest_lines(manifest_text):
+    for line in manifest_text.splitlines():
         if line == "":
             break
         key, sep, value = line.partition(":")
@@ -114,7 +122,8 @@ def _read_entry(archive, entry_name):
     """Entry bytes, or None when unreadable or empty. Never raises."""
     try:
         return archive.read(entry_name) or None
-    except Exception:
+    except Exception as e:
+        _log_debug(f"Unable to read J2ME jar entry {entry_name}: {e}")
         return None
 
 
@@ -134,7 +143,7 @@ def extract_icon_bytes(jar_path):
     when it is the largest image in the jar. A manifest icon that is
     missing, unsupported, empty or unreadable falls through to the root
     fallback instead of failing. Any other failure (not a zip, unreadable
-    jar) returns None silently.
+    jar) returns None (logged at debug; never surfaced to the user).
     """
     try:
         if not zipfile.is_zipfile(jar_path):
@@ -192,7 +201,8 @@ def extract_icon_bytes(jar_path):
                     return data, ".png"
 
             return None
-    except Exception:
+    except Exception as e:
+        _log_debug(f"Unable to extract J2ME icon from {jar_path}: {e}")
         return None
 
 
@@ -306,5 +316,6 @@ def get_or_extract_cached_icon(jar_path, cache_dir, cache_key):
 
         CachedExists.invalidate_dir(cache_dir)
         return icon_path
-    except Exception:
+    except Exception as e:
+        _log_debug(f"Unable to get or extract J2ME icon for {jar_path}: {e}")
         return None

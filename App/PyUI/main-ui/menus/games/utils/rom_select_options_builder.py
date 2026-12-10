@@ -115,36 +115,29 @@ class RomSelectOptionsBuilder:
                 return path
         return None
 
-    def _is_j2me_jar(self, rom_info: RomInfo) -> bool:
-        try:
-            game_system = getattr(rom_info, "game_system", None)
-            if game_system is None:
-                return False
-            return is_j2me_jar(game_system.system_name, rom_info.rom_file_path)
-        except Exception:
-            return False
+    def _get_j2me_embedded_icon(self, rom_info: RomInfo, cache_key: str) -> str:
+        """Embedded J2ME jar icon from the private cache, or None. Never raises.
 
-    def _get_j2me_embedded_icon(self, rom_info: RomInfo, cache_key: str):
-        """Embedded J2ME jar icon from the private cache, or None. Never raises."""
-        try:
-            cache_dir = os.path.join(
-                Device.get_device().get_saves_dir(), "cache", "j2me-icons"
-            )
-            return get_or_extract_cached_icon(rom_info.rom_file_path, cache_dir, cache_key)
-        except Exception as e:
-            PyUiLogger.get_logger().warning(
-                f"Unable to extract J2ME icon for {rom_info.rom_file_path}: {e}"
-            )
-            return None
+        Extraction failures are logged at debug and return None inside
+        get_or_extract_cached_icon, so no try/except is needed here.
+        """
+        cache_dir = os.path.join(
+            Device.get_device().get_saves_dir(), "cache", "j2me-icons"
+        )
+        return get_or_extract_cached_icon(rom_info.rom_file_path, cache_dir, cache_key)
 
     def get_image_path(self, rom_info: RomInfo, game_entry = None, prefer_savestate_screenshot = False) -> str:
 
         # J2ME jars never use savestate screenshots as artwork (the emulator
         # has no savestate support, so those images are black), and they may
         # fall back to the icon embedded in the jar itself (last resort below).
-        j2me_gate = self._is_j2me_jar(rom_info)
+        _j2me_game_system = getattr(rom_info, "game_system", None)
+        is_j2me_jar_game = _j2me_game_system is not None and is_j2me_jar(
+            getattr(_j2me_game_system, "system_name", None),
+            getattr(rom_info, "rom_file_path", None),
+        )
 
-        if(prefer_savestate_screenshot and not j2me_gate):
+        if(prefer_savestate_screenshot and not is_j2me_jar_game):
             # Use RA savestate image
             save_state_image_path = Device.get_device().get_save_state_image(rom_info)
             if save_state_image_path is not None and CachedExists.exists(save_state_image_path):
@@ -210,6 +203,9 @@ class RomSelectOptionsBuilder:
         if CachedExists.exists(flat_qoi_path) and Device.get_device().supports_qoi():
             return flat_qoi_path
         
+        # External boxart discovery list. Intentionally NOT the same as
+        # ALLOWED_ICON_EXTENSIONS in j2me_jar_icon.py (embedded-icon
+        # acceptance, which includes .gif); do not merge the two.
         NON_QOI_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp") 
 
         # Each entry is: (non_qoi_base, qoi_base)
@@ -340,7 +336,7 @@ class RomSelectOptionsBuilder:
         if rom_info.rom_file_path.lower().endswith(".png"):
             return rom_info.rom_file_path
         
-        if(not prefer_savestate_screenshot and not j2me_gate):
+        if(not prefer_savestate_screenshot and not is_j2me_jar_game):
             # Use RA savestate image
             save_state_image_path = Device.get_device().get_save_state_image(rom_info)
             if save_state_image_path is not None and CachedExists.exists(save_state_image_path):
@@ -348,8 +344,9 @@ class RomSelectOptionsBuilder:
 
         # Last resort for J2ME jars: the icon embedded in the jar itself.
         # Consulted here, after every external artwork path above, on every
-        # call, so external artwork added later always wins over the cache.
-        if(j2me_gate):
+        # call, so external artwork added later wins over the cache (subject
+        # to the process-wide CachedExists directory cache; see ADR 0001).
+        if(is_j2me_jar_game):
             cache_key = os.path.join(
                 rom_info.game_system.system_name, *parts[system_index + 1:]
             )
