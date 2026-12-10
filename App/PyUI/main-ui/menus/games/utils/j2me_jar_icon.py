@@ -11,7 +11,7 @@ MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
 # Raster formats the display pipeline loads (SDL_image sniffs content, so the
 # cached file only needs to keep the entry's original extension). This is the
 # embedded-icon acceptance list: it includes .gif, and .jpeg alongside .jpg
-# (an accepted minor deviation; see ADR 0001). It is intentionally NOT the
+# (an accepted minor deviation; see ADR 0003). It is intentionally NOT the
 # same list as NON_QOI_EXTS in rom_select_options_builder.py (external
 # boxart discovery, which excludes .gif); do not merge the two.
 ALLOWED_ICON_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
@@ -72,7 +72,7 @@ def parse_first_midlet_icon(manifest_text):
     sole unfold stage). The icon normally lives in the second field of
     MIDlet-1 (``name,icon,class``); a standalone MIDlet-Icon attribute is
     also accepted when the first MIDlet's icon field is empty -- an
-    accepted minor deviation / intentional liberality (ADR 0001). Keys are
+    accepted minor deviation / intentional liberality (ADR 0003). Keys are
     matched case-insensitively and only the main manifest section (before
     the first blank line) is read. The returned path has any leading "/"
     or "./" removed.
@@ -127,6 +127,71 @@ def _read_entry(archive, entry_name):
         return None
 
 
+def _manifest_icon(archive, names_by_lower):
+    """(bytes, extension) of the first MIDlet's manifest icon, or None.
+
+    Guard-clause chain: every unusable step (no manifest entry, unreadable
+    manifest, no declared icon, unsupported extension, missing entry,
+    unreadable entry) returns None so the caller falls through to the root
+    fallback.
+    """
+    manifest_name = names_by_lower.get(MANIFEST_ENTRY.lower())
+    if manifest_name is None:
+        return None
+    raw_manifest = _read_entry(archive, manifest_name)
+    if not raw_manifest:
+        return None
+    icon_path = parse_first_midlet_icon(_decode_manifest(raw_manifest))
+    if not icon_path:
+        return None
+    extension = os.path.splitext(icon_path)[1].lower()
+    if extension not in ALLOWED_ICON_EXTENSIONS:
+        return None
+    entry_name = names_by_lower.get(icon_path.lower())
+    if entry_name is None:
+        return None
+    data = _read_entry(archive, entry_name)
+    if not data:
+        return None
+    return data, extension
+
+
+def _root_fallback_icon(archive, infos):
+    """(bytes, ".png") from conventional root names, then the largest root
+    PNG, or None. PNG-only; see extract_icon_bytes for the selection order.
+    """
+    # Root PNG candidates. The first entry wins per lowercased root name,
+    # mirroring names_by_lower.
+    root_png_infos = []
+    root_png_by_lower = {}
+    for info in infos:
+        root_name = _root_entry_name(info.filename)
+        if root_name is None or not root_name.lower().endswith(".png"):
+            continue
+        root_png_infos.append(info)
+        root_png_by_lower.setdefault(root_name.lower(), info)
+
+    # Conventional root names, in documented order.
+    for conventional_name in CONVENTIONAL_ROOT_ICON_NAMES:
+        info = root_png_by_lower.get(conventional_name)
+        if info is None:
+            continue
+        data = _read_entry(archive, info.filename)
+        if data:
+            return data, ".png"
+
+    # Largest root PNG; ties by entry name ascending.
+    for info in sorted(
+        root_png_infos,
+        key=lambda info: (-info.file_size, info.filename.lower(), info.filename),
+    ):
+        data = _read_entry(archive, info.filename)
+        if data:
+            return data, ".png"
+
+    return None
+
+
 def extract_icon_bytes(jar_path):
     """(icon_bytes, extension) for the jar's embedded icon, or None.
 
@@ -154,53 +219,11 @@ def extract_icon_bytes(jar_path):
             for info in infos:
                 names_by_lower.setdefault(info.filename.lower(), info.filename)
 
-            # 1. Manifest icon of the first MIDlet.
-            manifest_name = names_by_lower.get(MANIFEST_ENTRY.lower())
-            if manifest_name is not None:
-                raw_manifest = _read_entry(archive, manifest_name)
-                if raw_manifest:
-                    icon_path = parse_first_midlet_icon(
-                        _decode_manifest(raw_manifest)
-                    )
-                    if icon_path:
-                        extension = os.path.splitext(icon_path)[1].lower()
-                        if extension in ALLOWED_ICON_EXTENSIONS:
-                            entry_name = names_by_lower.get(icon_path.lower())
-                            if entry_name is not None:
-                                data = _read_entry(archive, entry_name)
-                                if data:
-                                    return data, extension
-
-            # Root PNG candidates for the fallback steps. The first entry
-            # wins per lowercased root name, mirroring names_by_lower.
-            root_png_infos = []
-            root_png_by_lower = {}
-            for info in infos:
-                root_name = _root_entry_name(info.filename)
-                if root_name is None or not root_name.lower().endswith(".png"):
-                    continue
-                root_png_infos.append(info)
-                root_png_by_lower.setdefault(root_name.lower(), info)
-
-            # 2. Conventional root names, in documented order.
-            for conventional_name in CONVENTIONAL_ROOT_ICON_NAMES:
-                info = root_png_by_lower.get(conventional_name)
-                if info is None:
-                    continue
-                data = _read_entry(archive, info.filename)
-                if data:
-                    return data, ".png"
-
-            # 3. Largest root PNG; ties by entry name ascending.
-            for info in sorted(
-                root_png_infos,
-                key=lambda info: (-info.file_size, info.filename.lower(), info.filename),
-            ):
-                data = _read_entry(archive, info.filename)
-                if data:
-                    return data, ".png"
-
-            return None
+            # 1. Manifest icon of the first MIDlet; else root fallback.
+            icon = _manifest_icon(archive, names_by_lower)
+            if icon is not None:
+                return icon
+            return _root_fallback_icon(archive, infos)
     except Exception as e:
         _log_debug(f"Unable to extract J2ME icon from {jar_path}: {e}")
         return None
