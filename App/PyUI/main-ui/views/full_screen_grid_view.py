@@ -149,7 +149,8 @@ class FullScreenGridView(View):
                               render_mode=RenderMode.TOP_LEFT_ALIGNED, 
                               target_width=None, 
                               target_height=None, 
-                              resize_type=None):
+                              resize_type=None,
+                              max_upscale=None):
         
         w,h = Display.render_image(image_path=image_path,
                                    x=x,
@@ -157,7 +158,8 @@ class FullScreenGridView(View):
                                    render_mode=render_mode,
                                    target_width=target_width,
                                    target_height=target_height,
-                                   resize_type=resize_type,)
+                                   resize_type=resize_type,
+                                   max_upscale=max_upscale,)
         
         if(w == 0):
             w,h = Display.render_image(image_path=self.missing_image_path,
@@ -207,7 +209,8 @@ class FullScreenGridView(View):
                                     render_mode,
                                     target_width=self.resized_width,
                                     target_height=self.resized_height,
-                                    resize_type=self.resize_type)
+                                    resize_type=self.resize_type,
+                                    max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image_path) else None)
         
         if(render_text_overlay and (not self.set_top_bar_text_to_selection or self.image_resize_height_multiplier == 1.0)):
             self._render_shadowed_text(primary_text, Device.get_device().screen_height() * 0.68, FontPurpose.SHADOWED_BACKDROP, FontPurpose.SHADOWED, 25,text_alpha)

@@ -130,7 +130,8 @@ class GridView(View):
                               render_mode=RenderMode.TOP_LEFT_ALIGNED, 
                               target_width=None, 
                               target_height=None, 
-                              resize_type=None):
+                              resize_type=None,
+                              max_upscale=None):
         
         w,h = Display.render_image(image_path=image_path,
                                    x=x,
@@ -139,7 +140,7 @@ class GridView(View):
                                    target_width=target_width,
                                    target_height=target_height,
                                    resize_type=resize_type,
-                                   max_upscale=Display.MAX_UPSCALE)
+                                   max_upscale=max_upscale)
         
         if(w == 0):
             w,h = Display.render_image(image_path=self.missing_image_path,
@@ -148,8 +149,7 @@ class GridView(View):
                                    render_mode=render_mode,
                                    target_width=target_width,
                                    target_height=target_height,
-                                   resize_type=resize_type,
-                                   max_upscale=Display.MAX_UPSCALE)
+                                   resize_type=resize_type)
         return w,h
 
     def _render_cell(self, visible_index, imageTextPair):
@@ -219,7 +219,8 @@ class GridView(View):
                          render_mode,
                          target_width=self.resized_width,
                          target_height=self.resized_height,
-                         resize_type=self.resize_type)
+                         resize_type=self.resize_type,
+                         max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image_path) else None)
         color = Theme.text_color_selected(
             self.font_purpose) if actual_index == self.selected else Theme.text_color(self.font_purpose)
 
@@ -524,13 +525,15 @@ class GridView(View):
 
                     y_image_offset = Display.get_center_of_usable_screen_height()
                     
-                    self._render_image(imageTextPair.get_image_path_ideal(frame_widths[visible_index], Display.get_usable_screen_height()), 
+                    _anim_image = imageTextPair.get_image_path_ideal(frame_widths[visible_index], Display.get_usable_screen_height())
+                    self._render_image(_anim_image, 
                                             x_offset, 
                                             y_image_offset,
                                             render_mode,
                                             target_width=frame_widths[visible_index],
                                             target_height=None,
-                                            resize_type=self.resize_type)
+                                            resize_type=self.resize_type,
+                                            max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(_anim_image) else None)
 
                 delta_time = time.time() - last_frame_time
                 if delta_time < frame_duration:

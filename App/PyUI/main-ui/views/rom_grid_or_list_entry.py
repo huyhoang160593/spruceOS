@@ -3,6 +3,7 @@ from typing import TypeVar
 
 from devices.device import Device
 from devices.miyoo.user_config import UserConfig
+from menus.games.utils.j2me_jar_icon import is_embedded_icon_path
 from menus.games.utils.rom_info import RomInfo
 from utils.cached_exists import CachedExists
 
@@ -70,7 +71,13 @@ class RomGridOrListEntry:
             if self.get_image_path_fn is not None:
                 self.image_path = self.get_image_path_fn(self.get_value(), self.game_entry, self.prefer_savestate_screenshot)
         return self.image_path
-        
+
+    def is_embedded_icon(self, image_path):
+        # Extracted J2ME jar icons live in the private cache dir; the
+        # views cap their upscale (Display.MAX_UPSCALE) so a tiny native
+        # icon is not stretched full-pane into a blur.
+        return is_embedded_icon_path(image_path)
+
     def get_image_path_variant(self, image_path: str, variant_name: str):
         if image_path is None:
             return image_path

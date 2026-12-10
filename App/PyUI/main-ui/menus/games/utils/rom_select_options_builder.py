@@ -13,7 +13,7 @@ from games.utils.rom_utils import RomUtils
 from menus.games.muos_game_system_config import MuosGameSystemConfig
 from menus.games.utils.cheevos_cache_manager import CheevosCacheManager
 from menus.games.utils.favorites_manager import FavoritesManager
-from menus.games.utils.j2me_jar_icon import get_or_extract_cached_icon, is_j2me_jar
+from menus.games.utils.j2me_jar_icon import EMBEDDED_ICON_CACHE_DIRNAME, get_or_extract_cached_icon, is_j2me_jar
 from menus.games.utils.miyoo_game_list import MiyooGameList
 from menus.games.utils.rom_file_name_utils import RomFileNameUtils
 from menus.games.utils.rom_info import RomInfo
@@ -122,7 +122,7 @@ class RomSelectOptionsBuilder:
         get_or_extract_cached_icon, so no try/except is needed here.
         """
         cache_dir = os.path.join(
-            Device.get_device().get_saves_dir(), "cache", "j2me-icons"
+            Device.get_device().get_saves_dir(), "cache", EMBEDDED_ICON_CACHE_DIRNAME
         )
         return get_or_extract_cached_icon(rom_info.rom_file_path, cache_dir, cache_key)
 

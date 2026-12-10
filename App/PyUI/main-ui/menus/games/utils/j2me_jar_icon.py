@@ -8,6 +8,11 @@ from utils.logger import PyUiLogger
 
 MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
 
+# Directory (under the saves cache dir) holding extracted embedded icons.
+# The builder creates it; is_embedded_icon_path keys off this name so the
+# views can tell an extracted icon apart from regular artwork by path.
+EMBEDDED_ICON_CACHE_DIRNAME = "j2me-icons"
+
 # Raster formats the display pipeline loads (SDL_image sniffs content, so the
 # cached file only needs to keep the entry's original extension). This is the
 # embedded-icon acceptance list: it includes .gif, and .jpeg alongside .jpg
@@ -47,6 +52,16 @@ def is_j2me_jar(system_name, rom_file_path):
         and bool(rom_file_path)
         and rom_file_path.lower().endswith(".jar")
     )
+
+
+def is_embedded_icon_path(image_path):
+    """True when image_path is an extracted embedded icon in our cache.
+
+    Views use this to limit the upscale cap to embedded J2ME icons only;
+    regular artwork (user boxart, theme art, savestate screenshots) is
+    never capped.
+    """
+    return bool(image_path) and os.path.basename(os.path.dirname(image_path)) == EMBEDDED_ICON_CACHE_DIRNAME
 
 
 def _decode_manifest(raw_bytes):

@@ -124,6 +124,11 @@ class GridOrListEntry:
     def get_image_path_selected_ideal(self, target_width, target_height):
         return self.get_properly_sized_image(self.get_image_path_selected(), target_width, target_height)
 
+    def is_embedded_icon(self, image_path):
+        # Only rom entries can resolve to an extracted embedded icon;
+        # see RomGridOrListEntry.
+        return False
+
     def get_properly_sized_image(self, image_path, target_width, target_height):
         small_width, small_height = Device.get_device().get_boxart_small_resize_dimensions()
         medium_width, medium_height = Device.get_device().get_boxart_medium_resize_dimensions()

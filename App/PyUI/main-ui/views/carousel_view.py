@@ -231,7 +231,8 @@ class CarouselView(View):
                       render_mode, 
                       target_width, 
                       target_height,
-                      resize_type):
+                      resize_type,
+                      max_upscale=None):
         width, height = Display.render_image(image_path=image_path, 
                             x=x, 
                             y=y,
@@ -239,7 +240,7 @@ class CarouselView(View):
                             target_width=target_width,
                             target_height=target_height,
                             resize_type=resize_type,
-                            max_upscale=Display.MAX_UPSCALE)
+                            max_upscale=max_upscale)
         if(0 == width and 0 == height):
             Display.render_image(image_path=self.missing_image_path, 
                                 x=x, 
@@ -247,8 +248,7 @@ class CarouselView(View):
                                 render_mode=render_mode,
                                 target_width=target_width,
                                 target_height=target_height,
-                                resize_type=resize_type,
-                                max_upscale=Display.MAX_UPSCALE)
+                                resize_type=resize_type)
     
     
     def _render_horizontal(self):
@@ -470,7 +470,8 @@ class CarouselView(View):
                                     render_mode,
                                     target_width=widths[visible_index],
                                     target_height=Display.get_usable_screen_height(),
-                                    resize_type=self.resize_type)
+                                    resize_type=self.resize_type,
+                                    max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image) else None)
             
     def render_images_vertical(self, iterable, y_offsets, heights, render_selected_only):
         render_mode = self.get_img_render_mode()
@@ -495,7 +496,8 @@ class CarouselView(View):
                                 render_mode,
                                 target_width=Device.get_device().screen_width() ,
                                 target_height=heights[visible_index],
-                                resize_type=self.resize_type)            
+                                resize_type=self.resize_type,
+                                max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image) else None)
 
     def get_selected_option(self):
         if 0 <= self.selected < len(self.options):
@@ -698,7 +700,8 @@ class CarouselView(View):
                                                 render_mode,
                                                 target_width=frame_widths[visible_index],
                                                 target_height=Display.get_usable_screen_height(),
-                                                resize_type=self.resize_type)
+                                                resize_type=self.resize_type,
+                                                max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image) else None)
 
                     if(self.include_index_text):
                         letter = ''
@@ -794,7 +797,8 @@ class CarouselView(View):
                                                 render_mode,
                                                 target_width=Device.get_device().screen_width(),
                                                 target_height=frame_heights[visible_index],
-                                                resize_type=self.resize_type)
+                                                resize_type=self.resize_type,
+                                                max_upscale=Display.MAX_UPSCALE if imageTextPair.is_embedded_icon(image) else None)
 
                     if(self.include_index_text):
                         letter = ''

@@ -103,11 +103,11 @@ class TextTextureCache:
         
 class Display:
     debug = False
-    # Cap for artwork renders that opt in via max_upscale: tiny source
-    # images (e.g. icons extracted from J2ME jars) are never stretched
-    # beyond this multiple of their native size. Past it, a smooth
-    # upscale turns to mush, so the image renders at the cap instead
-    # of filling the target box.
+    # Opt-in upscale cap for renders passed max_upscale. Callers pass it
+    # ONLY for icons extracted from J2ME jars: their native size may be
+    # a few dozen pixels, and stretching one to fill a preview pane
+    # turns it to mush. Capped renders draw at most this multiple of
+    # native size. Regular artwork is never capped.
     MAX_UPSCALE = 3
     renderer = None
     fonts = {}
