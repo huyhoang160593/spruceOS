@@ -13,6 +13,7 @@ from games.utils.rom_utils import RomUtils
 from menus.games.muos_game_system_config import MuosGameSystemConfig
 from menus.games.utils.cheevos_cache_manager import CheevosCacheManager
 from menus.games.utils.favorites_manager import FavoritesManager
+from menus.games.utils.j2me_jar_icon import get_or_extract_cached_icon, is_j2me_jar
 from menus.games.utils.miyoo_game_list import MiyooGameList
 from menus.games.utils.rom_file_name_utils import RomFileNameUtils
 from menus.games.utils.rom_info import RomInfo
@@ -114,9 +115,36 @@ class RomSelectOptionsBuilder:
                 return path
         return None
 
+    def _is_j2me_jar(self, rom_info: RomInfo) -> bool:
+        try:
+            game_system = getattr(rom_info, "game_system", None)
+            if game_system is None:
+                return False
+            return is_j2me_jar(game_system.system_name, rom_info.rom_file_path)
+        except Exception:
+            return False
+
+    def _get_j2me_embedded_icon(self, rom_info: RomInfo, cache_key: str):
+        """Embedded J2ME jar icon from the private cache, or None. Never raises."""
+        try:
+            cache_dir = os.path.join(
+                Device.get_device().get_saves_dir(), "cache", "j2me-icons"
+            )
+            return get_or_extract_cached_icon(rom_info.rom_file_path, cache_dir, cache_key)
+        except Exception as e:
+            PyUiLogger.get_logger().warning(
+                f"Unable to extract J2ME icon for {rom_info.rom_file_path}: {e}"
+            )
+            return None
+
     def get_image_path(self, rom_info: RomInfo, game_entry = None, prefer_savestate_screenshot = False) -> str:
 
-        if(prefer_savestate_screenshot):
+        # J2ME jars never use savestate screenshots as artwork (the emulator
+        # has no savestate support, so those images are black), and they may
+        # fall back to the icon embedded in the jar itself (last resort below).
+        j2me_gate = self._is_j2me_jar(rom_info)
+
+        if(prefer_savestate_screenshot and not j2me_gate):
             # Use RA savestate image
             save_state_image_path = Device.get_device().get_save_state_image(rom_info)
             if save_state_image_path is not None and CachedExists.exists(save_state_image_path):
@@ -312,12 +340,23 @@ class RomSelectOptionsBuilder:
         if rom_info.rom_file_path.lower().endswith(".png"):
             return rom_info.rom_file_path
         
-        if(not prefer_savestate_screenshot):
+        if(not prefer_savestate_screenshot and not j2me_gate):
             # Use RA savestate image
             save_state_image_path = Device.get_device().get_save_state_image(rom_info)
             if save_state_image_path is not None and CachedExists.exists(save_state_image_path):
                 return save_state_image_path
-        
+
+        # Last resort for J2ME jars: the icon embedded in the jar itself.
+        # Consulted here, after every external artwork path above, on every
+        # call, so external artwork added later always wins over the cache.
+        if(j2me_gate):
+            cache_key = os.path.join(
+                rom_info.game_system.system_name, *parts[system_index + 1:]
+            )
+            embedded_icon_path = self._get_j2me_embedded_icon(rom_info, cache_key)
+            if embedded_icon_path:
+                return embedded_icon_path
+
         return None
 
     def _build_favorites_dict(self):
