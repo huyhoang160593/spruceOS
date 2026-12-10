@@ -11,6 +11,18 @@ MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
 # cached file only needs to keep the entry's original extension).
 ALLOWED_ICON_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
 
+# Conventional root-level PNG names tried, in order, when the manifest
+# yields no usable icon (ticket 02). ``icon.png`` is the name J2ME jars
+# overwhelmingly use; the rest are common variants. Matching among root
+# entries is case-insensitive. The root fallback is PNG-only, so every
+# name here ends in .png by construction.
+CONVENTIONAL_ROOT_ICON_NAMES = (
+    "icon.png",
+    "icons.png",
+    "midlet-icon.png",
+    "logo.png",
+)
+
 
 def is_j2me_jar(system_name, rom_file_path):
     """Gate for embedded-icon extraction: canonical J2ME system, .jar rom."""
@@ -87,40 +99,99 @@ def parse_first_midlet_icon(manifest_text):
     return icon or None
 
 
-def extract_icon_bytes(jar_path):
-    """(icon_bytes, extension) for the first MIDlet's manifest icon, or None.
+def _root_entry_name(filename):
+    """Entry name when it sits in the jar root, else None.
 
-    Any failure (not a zip, no manifest, manifest icon missing from the jar,
-    unsupported extension, unreadable entry) returns None silently.
+    Root means no "/" in the name other than a possible single leading "/".
+    """
+    name = filename[1:] if filename.startswith("/") else filename
+    if not name or "/" in name:
+        return None
+    return name
+
+
+def _read_entry(archive, entry_name):
+    """Entry bytes, or None when unreadable or empty. Never raises."""
+    try:
+        return archive.read(entry_name) or None
+    except Exception:
+        return None
+
+
+def extract_icon_bytes(jar_path):
+    """(icon_bytes, extension) for the jar's embedded icon, or None.
+
+    Selection order (ticket 02 extends ticket 01):
+    1. The first MIDlet's manifest icon (any allowed raster extension,
+       any path in the jar).
+    2. Conventional root PNG names (CONVENTIONAL_ROOT_ICON_NAMES, in
+       order, case-insensitive).
+    3. The largest root PNG by uncompressed entry size; ties are broken
+       by entry name ascending (case-insensitive, then exact name).
+
+    The root fallback (steps 2-3) is PNG-only and only sees root entries,
+    so a non-PNG or subdirectory image is never picked by fallback even
+    when it is the largest image in the jar. A manifest icon that is
+    missing, unsupported, empty or unreadable falls through to the root
+    fallback instead of failing. Any other failure (not a zip, unreadable
+    jar) returns None silently.
     """
     try:
         if not zipfile.is_zipfile(jar_path):
             return None
         with zipfile.ZipFile(jar_path) as archive:
+            infos = [info for info in archive.infolist() if not info.is_dir()]
             names_by_lower = {}
-            for info in archive.infolist():
-                if not info.is_dir():
-                    names_by_lower.setdefault(info.filename.lower(), info.filename)
+            for info in infos:
+                names_by_lower.setdefault(info.filename.lower(), info.filename)
 
+            # 1. Manifest icon of the first MIDlet.
             manifest_name = names_by_lower.get(MANIFEST_ENTRY.lower())
-            if manifest_name is None:
-                return None
-            manifest_text = _decode_manifest(archive.read(manifest_name))
+            if manifest_name is not None:
+                raw_manifest = _read_entry(archive, manifest_name)
+                if raw_manifest:
+                    icon_path = parse_first_midlet_icon(
+                        _decode_manifest(raw_manifest)
+                    )
+                    if icon_path:
+                        extension = os.path.splitext(icon_path)[1].lower()
+                        if extension in ALLOWED_ICON_EXTENSIONS:
+                            entry_name = names_by_lower.get(icon_path.lower())
+                            if entry_name is not None:
+                                data = _read_entry(archive, entry_name)
+                                if data:
+                                    return data, extension
 
-            icon_path = parse_first_midlet_icon(manifest_text)
-            if not icon_path:
-                return None
-            extension = os.path.splitext(icon_path)[1].lower()
-            if extension not in ALLOWED_ICON_EXTENSIONS:
-                return None
+            # Root PNG candidates for the fallback steps. The first entry
+            # wins per lowercased root name, mirroring names_by_lower.
+            root_png_infos = []
+            root_png_by_lower = {}
+            for info in infos:
+                root_name = _root_entry_name(info.filename)
+                if root_name is None or not root_name.lower().endswith(".png"):
+                    continue
+                root_png_infos.append(info)
+                root_png_by_lower.setdefault(root_name.lower(), info)
 
-            entry_name = names_by_lower.get(icon_path.lower())
-            if entry_name is None:
-                return None
-            data = archive.read(entry_name)
-            if not data:
-                return None
-            return data, extension
+            # 2. Conventional root names, in documented order.
+            for conventional_name in CONVENTIONAL_ROOT_ICON_NAMES:
+                info = root_png_by_lower.get(conventional_name)
+                if info is None:
+                    continue
+                data = _read_entry(archive, info.filename)
+                if data:
+                    return data, ".png"
+
+            # 3. Largest root PNG; ties by entry name ascending.
+            for info in sorted(
+                root_png_infos,
+                key=lambda info: (-info.file_size, info.filename.lower(), info.filename),
+            ):
+                data = _read_entry(archive, info.filename)
+                if data:
+                    return data, ".png"
+
+            return None
     except Exception:
         return None
 
@@ -154,13 +225,26 @@ def _write_metadata(metadata_path, jar_mtime_ns, jar_size, icon_name):
         "jar_mtime_ns": jar_mtime_ns,
         "jar_size": jar_size,
         # Icon filename inside the cache dir, or null for a negative entry
-        # (no icon found). Ticket 01 writes only positive entries; the null
-        # shape is reserved so ticket 02 can add negative caching without
-        # changing the on-disk schema.
+        # (no usable icon found; ticket 02 writes these so the jar is not
+        # reopened until its own mtime+size change).
         "icon": icon_name,
     }
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f)
+
+
+def _remove_stale_icons(cache_dir, base_name, keep_name=None):
+    """Drop cached icon files for this entry other than ``keep_name``."""
+    for name in os.listdir(cache_dir):
+        if (
+            name.startswith(base_name + ".")
+            and name != keep_name
+            and not name.endswith(".json")
+        ):
+            try:
+                os.remove(os.path.join(cache_dir, name))
+            except OSError:
+                pass
 
 
 def get_or_extract_cached_icon(jar_path, cache_dir, cache_key):
@@ -168,7 +252,11 @@ def get_or_extract_cached_icon(jar_path, cache_dir, cache_key):
 
     ``cache_key`` identifies the rom entry (system + relative rom path).
     The icon is reused while the jar's mtime+size are unchanged and
-    re-extracted when they change. Never raises.
+    re-extracted when they change. When extraction finds no usable icon
+    (including a corrupt/non-zip jar), a negative sidecar entry
+    (``"icon": null``, same mtime+size validation) is cached instead, so
+    rebuilding the list does not reopen the jar until the jar itself
+    changes. Never raises.
     """
     try:
         try:
@@ -196,6 +284,13 @@ def get_or_extract_cached_icon(jar_path, cache_dir, cache_key):
 
         extracted = extract_icon_bytes(jar_path)
         if extracted is None:
+            # Negative entry: same mtime+size validation as a positive
+            # one, so the jar is not reopened on every list rebuild and
+            # is re-extracted as soon as the jar itself changes.
+            os.makedirs(cache_dir, exist_ok=True)
+            _write_metadata(metadata_path, jar_mtime_ns, jar_size, None)
+            _remove_stale_icons(cache_dir, base_name)
+            CachedExists.invalidate_dir(cache_dir)
             return None
         data, extension = extracted
 
@@ -207,16 +302,7 @@ def get_or_extract_cached_icon(jar_path, cache_dir, cache_key):
         _write_metadata(metadata_path, jar_mtime_ns, jar_size, icon_name)
 
         # Drop stale icons cached under a previous extension for this entry.
-        for name in os.listdir(cache_dir):
-            if (
-                name.startswith(base_name + ".")
-                and name != icon_name
-                and not name.endswith(".json")
-            ):
-                try:
-                    os.remove(os.path.join(cache_dir, name))
-                except OSError:
-                    pass
+        _remove_stale_icons(cache_dir, base_name, keep_name=icon_name)
 
         CachedExists.invalidate_dir(cache_dir)
         return icon_path
