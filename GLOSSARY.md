@@ -87,3 +87,14 @@ _Avoid_: password mode, chế độ mật khẩu
 **space row**:
 Hàng cuối của bàn phím ảo gồm toàn phím cách, dùng để chèn dấu cách.
 _Avoid_: empty row, hàng trống, hàng thứ sáu trống
+
+**artwork**:
+Ảnh hiển thị cho một game trong danh sách game.
+_Avoid_: embedded icon
+
+**embedded icon**:
+Ảnh icon đóng gói bên trong file game Java, vốn là icon riêng của game đó.
+_Avoid_: artwork
+
+**J2ME game**:
+Một game `.jar` mà PyUI trình bày thuộc hệ J2ME.
