@@ -98,3 +98,23 @@ _Avoid_: artwork
 
 **J2ME game**:
 Một game `.jar` mà PyUI trình bày thuộc hệ J2ME.
+
+**console**:
+Một thư mục hệ máy trong `Emu/` (ví dụ FC, GBA), thứ mã nguồn gọi là `GameSystem`.
+_Avoid_: system, hệ máy
+
+**platform**:
+Model máy chơi game cụ thể (Brick, A30, Flip), quyết định file cấu hình RetroArch dùng chung `retroarch-<PLATFORM>.cfg`.
+_Avoid_: device, máy
+
+**achievements**:
+Tính năng thành tựu của RetroAchievements, bật tắt theo **achievements mode** và có thể bị **console override** tắt riêng cho một console.
+_Avoid_: cheevos, RA
+
+**achievements mode**:
+Chế độ achievements toàn máy: `Disabled`, `Casual`/`Softcore`, `Hardcore` hoặc `Manual`.
+_Avoid_: cheevos mode, chế độ RA
+
+**console override**:
+Thiết lập achievements của riêng một console; nó chỉ tắt được, không bật vượt qua **achievements mode**.
+_Avoid_: per-system setting, per-console mode
